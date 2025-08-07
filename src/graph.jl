@@ -1,56 +1,24 @@
-# # Hypergraph Types
-#
-# ## Introduction
-# This file describes a graph structure inspired by `MathOptInterface`.
-# The structure is used to find the shortest path in the hypergraph of function call bridges
-# in a type-stable manner.
-# To be precise, we want to enable inter-dependent fallbacks for certain function calls with
-# known argument types.
+# # Hypergraph and Shortest Path
 
-# ## Method Implementation Trait
-# Whether or not a suitable method exists is indicated with a trait:
-abstract type AbstractImplementedTrait end
-struct IsImplemented <: AbstractImplementedTrait end
-struct NotImplemented <: AbstractImplementedTrait end
-# The trait is queried with `is_implemented`:
-@nospecialize
-is_implemented(func, args_Type)=NotImplemented()
-@specialize
-
-# This trait function can be specialized. It falls back to checking if an applicable
-# method exists (statically, thanks to `Tricks.jl`)
-@nospecialize
-function is_implemented(
-    func::func_Type,
-    args_Type::Type{<:Tuple}
-) where func_Type <: Function
-    if _applicable(func, args_Type)
-        return IsImplemented()
-    else
-        return NotImplemented()
-    end
-end
-@specialize
-
-
-# ## The Hypergraph of Bridges
-
-# The requested function calls can be thought of as vertices in a directed hypergraph.
-# More precisely, vertices in an F-graph.
-# Fallback bridges are then hyper-edges, starting in a function call vertex and 
+# This file defines data structures for the hypergraph that is built from
+# computation nodes and available bridges.
+# To be precise, the hypergraph is a F-graph: any hyperedge has one source node, but 
+# there can be more successor nodes.
+# Fallback bridges are then hyper-edges, starting in a computation node, and 
 # pointing to other vertices that enable the fallback calculations.
 
 # !!! note
 #     In certain situations, a bridge can itself perform all the necessary operations
-#     based on information inferred from the argument types.
+#     based on information inferred from the `provider`-`query`-tuple.
 #     Then the hyper-edge points to "virtual" vertices, which are just assumed to be implemented.
 
 # The hypergraph idea allows us to compute shortest bridging paths.
-# But to do so quickly, we don't store the actual func-arg types or bridge types
-# in the graph structure.
+# But to do so quickly, we don't store the actual provider-query tuples 
+# or bridges (or bridge types) in the graph structure.
 # Instead, we take inspiration from 
 # [MathOptInterface](https://github.com/jump-dev/MathOptInterface.jl/blob/master/src/Bridges/graph.jl).
 
+# ## Data Types
 # A simple node type just wrapping an index:
 """
     Node(index::Int)
@@ -87,6 +55,7 @@ end
     best :: Vector{Int} = []
 end
 
+# ## Construction Functions
 # Helper to reset a graph:
 function Base.empty!(graph::Graph)
     @unpack edges, dist, best, last_correct_ref = graph
@@ -96,7 +65,6 @@ function Base.empty!(graph::Graph)
     last_correct_ref[] = 0
     return graph
 end
-
 # Helper to add a new node and return it:
 function add_node!(graph)
     @unpack edges, dist, best = graph
@@ -112,10 +80,11 @@ function add_edge!(graph, node, edge)
     return edge
 end
 
-# ### Bellman Ford -- Shortest Path
+# ## Bellman Ford -- Shortest Path
 
 # The best bridge is available in `graph.best` after shortest path search:
 function bridge_index(graph::Graph, n::Node)
+    n.index == 0 && return 0
     _bellman_ford!(graph)
     return graph.best[n.index]
 end
@@ -190,19 +159,3 @@ function _dist(graph::Graph, node::Node)
     ## zero-index: implemented function call ⇒ no cost
     return iszero(ni) ? 0 : graph.dist[ni]
 end
-
-## Helpers to allow insertion into `Dict{Tuple{Type,Type}, Something}` 
-## without giving the type of the function `func` as argument, but rather function itself.
-## We use the helper and this kind of dict, because operations on a dict 
-## `Dict{Tuple{Function, Type}, Something}` are rather slow. 
-## The helper has `@nospecialize` to avoid costly re-compilations for different functions:
-function _insert!(dict, @nospecialize(func::func_Type), @nospecialize(args_Type), val) where func_Type
-    dict[(func_Type, args_Type)] = val
-    return val
-end
-
-## Similar helper to obtain values from dict:
-function _get(dict, @nospecialize(func::func_Type), @nospecialize(args_Type), default) where func_Type
-    return get(dict, (func_Type, args_Type), default)
-end
-
