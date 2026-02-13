@@ -1,23 +1,33 @@
 # # Draft of Problem Interface
 
 # Problems must subtype `AbstractProblem`.
+"""
+    AbstractProblem
+
+Supertype for multi-objective problems 
+```math
+    min_{x ∈ ℝⁿ} [ f₁(x) … fₘ(x) ],
+    A ⋅ x ≤ b, E ⋅ x = c,
+    g(x) ≤ 0, h(x) = 0
+```"""
 abstract type AbstractProblem end
 
-# The problem type should indicate what precision is required:
-float_type(::Type{<:AbstractProblem})=Float64
-
-# We allow to also give objects instead of types:
-float_type(mop::mop_Type) where {mop_Type<:AbstractProblem}=float_type(mop_Type)
+# The problem should indicate what precision is required:
+float_type(mop::AbstractProblem) = Float64
 
 # Like with `float_type`, other properties are queried from the problem **type**, to 
 # enable type-based bridging.
 # To this end, we have several attribute types:
 abstract type AbstractAttribute end
+# Helper to get an (zero-argument) attribute from its type:
+_attr_from_type(T:: Type{<:AbstractAttribute}) = T()
 
-struct Variables <: AbstractAttribute end
+# Some arguments have dimension information associated:
+abstract type AbstractDimAttribute <: AbstractAttribute end
+struct Variables <: AbstractDimAttribute end
 
 # A supertype for something that can be evaluated:
-abstract type AbstractFunctionQualifier <: AbstractAttribute end
+abstract type AbstractFunctionQualifier <: AbstractDimAttribute end
 
 struct Objectives <: AbstractFunctionQualifier end
 struct LinEqConstraints <: AbstractFunctionQualifier end
@@ -25,27 +35,54 @@ struct LinIneqConstraints <: AbstractFunctionQualifier end
 struct NonlinEqConstraints <: AbstractFunctionQualifier end
 struct NonlinIneqConstraints <: AbstractFunctionQualifier end
 
-# ## Dimension Information
-# **Mandatory**: Specialize `dimval` for `Variables` and other attributes as needed.
-# For `AbstractFunctionQualifier`s, this should return `Val{i}`, where `i` is the 
-# integer dimension of output vectors.
-function dimval(
-    mop_Type::Type{<:AbstractProblem}, attr_Type::Type{<:AbstractAttribute})::Val
-    error("`dimval` not applicable for `$(mop_Type)` and `$(attr_Type)`.")
-end
-dimval(::Type{<:AbstractProblem}, ::Type{<:AbstractFunctionQualifier})=Val(0)
+# ## Problem Metadata
+# ### Dimensions
 
-# We have some helpers that also take objects instead of types:
-function dimval(_mop, _attr)
-    dimval(_typeof(_mop), _typeof(_attr))
-end
-_typeof(T::Type)=error("Cannot extract concrete type from `$T`.")
-_typeof(T::DataType)=T
-_typeof(obj)=typeof(obj)
+# **Mandatory**: Specialize `dim` for `Variables()` and other attributes as needed.
+dim(mop::AbstractProblem, ::AbstractDimAttribute) = 0
 
-# The integer dimension is returned by `dim`:
-dim(mop, attr)=_extract_val(dimval(mop, attr))
-_extract_val(::Val{i}) where {i} = i
+# With `float_type` and `dim` it is possible to allocate arrays.
+# Value vector:
+function alloc_primals(mop::AbstractProblem, attr::AbstractDimAttribute)
+    F = float_type(mop)
+    return _undef_array(F, dim(mop, attr))
+end
+
+# Single output value reference:
+function alloc_primal(mop::AbstractProblem, attr::AbstractDimAttribute, i::Integer)
+    F = float_type(mop)
+    return Ref(convert(F, NaN))
+end
+
+# Transposed Jacobian:
+function alloc_gradients(mop::AbstractProblem, attr::AbstractFunctionQualifier)
+    F = float_type(mop)
+    n_in = dim(mop, Variables())
+    n_out = dim(mop, attr)
+    return _undef_array(F, n_in, n_out)
+end
+
+# Single output gradient:
+function alloc_gradient(mop::AbstractProblem, attr::AbstractFunctionQualifier, i::Integer)
+    F = float_type(mop)
+    n_in = dim(mop, Variables())
+    return _undef_array(F, n_in)
+end
+
+# Hessians as tensor:
+function alloc_hessians(mop::AbstractProblem, attr::AbstractFunctionQualifier)
+    F = float_type(mop)
+    n_in = dim(mop, Variables())
+    n_out = dim(mop, attr)
+    return _undef_array(F, n_in, n_in, n_out)
+end
+
+# Single output Hessian:
+function alloc_hessians(mop::AbstractProblem, attr::AbstractFunctionQualifier, i::Integer)
+    F = float_type(mop)
+    n_in = dim(mop, Variables())
+    return _undef_array(F, n_in, n_in)
+end
 
 # ## Variable Bounds
 
@@ -57,8 +94,7 @@ struct UpperBounds <: AbstractVarBoundsAttr end
 struct BoxBounds <: AbstractVarBoundsAttr end
 
 # **Suggested**: `var_bounds` defaults to `NoBounds()`; adapt as needed:
-var_bounds(::Type{<:AbstractProblem}) = NoBounds()
-var_bounds(mop::mop_Type) where mop_Type<:AbstractProblem=var_bounds(mop_Type)
+var_bounds(::AbstractProblem) = NoBounds()
 
 # If `var_bounds` returns `LowerBounds()` or `BoxBounds()`, then `lower_var_bounds`
 # should be implemented.
@@ -70,7 +106,7 @@ function lower_var_bounds(::Union{LowerBounds, BoxBounds}, mop)
 end
 # Otherwise, we fall back to -∞:
 function lower_var_bounds(var_bounds_attr, mop)
-    return _bounds_vec(dimval(mop, Variables), float_type(mop), mop, -Inf)
+    return _bounds_vec(dim(mop, Variables()), float_type(mop),  -Inf)
 end
 # Likewise, implement `upper_var_bounds` if needed:
 function upper_var_bounds(mop::AbstractProblem)
@@ -80,13 +116,13 @@ function upper_var_bounds(::Union{UpperBounds, BoxBounds}, mop)
     error("`upper_var_bounds` not implemented.")
 end
 function upper_var_bounds(var_bounds_attr, mop)
-    return _bounds_vec(dimval(mop, Variables), float_type(mop), mop, Inf)
+    return _bounds_vec(dim(mop, Variables()), float_type(mop), Inf)
 end
-@generated function _bounds_vec(::Val{nvars}, ::Type{F}, mop, val) where {nvars, F}
-    return quote
-        Fval = convert($F, val)
-        fill(Fval, $nvars)
-    end
+
+# Helper to fill bounds vector:
+function _bounds_vec(nvars, ::Type{F}, val) where {F}
+    _val = convert(F, val)
+    return fill(_val, nvars)
 end
 
 const LinConstraints = Union{LinEqConstraints, LinIneqConstraints}
@@ -94,43 +130,290 @@ const LinConstraints = Union{LinEqConstraints, LinIneqConstraints}
 # ## Linear Constraints
 # If there are linear constraints, as indicated by `dimval`,
 # you are advised to implement `constraint_matrices`.
-# (There are bridges for 0-dim constraints and to fall back to `calc`).
 function constraint_matrices(mop::AbstractProblem, attr::LinConstraints)
     ## return (A, b) for constraints A ≤ b
     ## return (E, c) for constraints E = c
+    return _constraint_matrices(Val(dim(mop, attr)), mop, attr)
+end
+function _constraint_matrices(::Val{0}, mop::AbstractProblem, attr::LinConstraints)
+    F = float_type(mop)
+    n_in = dim(mop, Variables())
+    M = _undef_array(F, 0, n_in)
+    v = _undef_array(F, 0)
+    return (M, v)
+end
+@nospecialize
+function _constraint_matrices(attr_dim_val, mop::AbstractProblem, attr::LinConstraints)
     error("`constraint_matrices` not defined.")
 end
-#src # TODO fallback to 0-dim if applicable? would need changes in `is_implemented`.
+@specialize
+
+@nospecialize
+function is_implemented(
+    func :: typeof(constraint_matrices), 
+    mop :: AbstractProblem, 
+    args_Type :: Type{<:Tuple{attr_Type}}
+) where {attr_Type <: LinConstraints}
+    attr = _attr_from_type(attr_Type)
+    return _is_implemented_constraint_matrices(
+        Val(dim(mop, attr)), mop, args_Type)
+end
+function _is_implemented_constraint_matrices(
+    ::Val{0}, mop, args_Type
+)
+    return IsImplemented()
+end
+function _is_implemented_constraint_matrices(
+    attr_dim_val, mop, args_Type
+)
+    return _exists_problem_method(
+        constraint_matrices, mop, args_Type)
+end
+@specialize
 
 # ## Evaluation
-# If there are evaluators (as indicated by `dimval`), implement `calc`.\
+# If there are evaluators (as indicated by `dim`), implement `calc`.\
 # For linear inequality constraints ``A x ≤ b``, this should return the residual ``A - b``.\
 # For linear equality constraints ``E x = c``, this should return the residual ``E - c``.\
 # Nonlinear constraints take the form ``g(x) ≤ 0`` or ``h(x) = 0``.\
 # There are some bridges for 0-dim evaluators and to translate between matrices and vectors.
+
+# ### Out-Of-Place
+"""
+    $(TYPEDSIGNATURES)
+
+Return vector of values for argument `x`."""
 function calc(
-    mop::AbstractProblem, attr::AbstractFunctionQualifier, x::AbstractVecOrMat
+    mop::AbstractProblem, attr::AbstractFunctionQualifier, x::RVec
 )
-    error("`calc` not implemented.")
+    error_not_implemented(`calc`, mop, attr, x)
 end
 
-# ## Differentiation
-# Maybe implement the Jacobian:
-function diff(
-    mop::AbstractProblem, attr::AbstractFunctionQualifier, x::AbstractVector
+"""
+    $(TYPEDSIGNATURES)
+
+Return scalar value for output `i` and argument `x`."""
+function calc(
+    mop::AbstractProblem, attr::AbstractFunctionQualifier, x::RVec, i::Integer
 )
-    error("`diff` not implemented.")
+    error_not_implemented(`calc`, mop, attr, x, i)
 end
+
+"""
+    $(TYPEDSIGNATURES)
+
+Return matrix, each column has values for corresponding column in `x`."""
+function calc(
+    mop::AbstractProblem, attr::AbstractFunctionQualifier, x::RMat
+)
+    error_not_implemented(`calc`, mop, attr, x)
+end
+
+"""
+    $(TYPEDSIGNATURES)
+
+Return vector, each entry has a value for output `i` and the corresponding column in `x`."""
+function calc(
+    mop::AbstractProblem, attr::AbstractFunctionQualifier, x::RMat, i::Integer
+)
+    error_not_implemented(`calc`, mop, attr, x, i)
+end
+
+# ### In-Place
+"""
+    $(TYPEDSIGNATURES)
+
+Modify `y` to hold values for argument `x`."""
+function calc!(
+    mop::AbstractProblem, attr::AbstractFunctionQualifier, y::RVec, x::RVec
+)
+    error_not_implemented(`calc!`, mop, attr, y, x)
+end
+
+"""
+    $(TYPEDSIGNATURES)
+
+Modify `yi` value for output `i` and argument `x`."""
+function calc!(
+    mop::AbstractProblem, attr::AbstractFunctionQualifier, yi::RRef, x::RVec, i::Integer
+)
+    error_not_implemented(`calc!`, mop, attr, yi, x, i)
+end
+
+"""
+    $(TYPEDSIGNATURES)
+
+Modify `ys` such that each column has values for corresponding column in `x`."""
+function calc!(
+    mop::AbstractProblem, attr::AbstractFunctionQualifier, ys::RMat, x::RMat
+)
+    error_not_implemented(`calc!`, mop, attr, ys, x)
+end
+
+"""
+    $(TYPEDSIGNATURES)
+
+Modify `yis` such that each entry has a value for output `i` and the 
+corresponding column in `x`."""
+function calc!(
+    mop::AbstractProblem, attr::AbstractFunctionQualifier, yis::RVec, x::RMat, i::Integer
+)
+    error_not_implemented(`calc!`, mop, attr, yis, x, i)
+end
+
+# ## Differentiation (Array-Based)
+# ### Out-Of-Place
+"""
+    $(TYPEDSIGNATURES)
+
+Return Jacobian matrix for argument `x`."""
+function diff(
+    mop::AbstractProblem, attr::AbstractFunctionQualifier, x::RVec
+)
+    error_not_implemented(`diff`, mop, attr, x)
+end
+
+"""
+    $(TYPEDSIGNATURES)
+
+Return gradient vector for output `i` and argument `x`."""
+function diff(
+    mop::AbstractProblem, attr::AbstractFunctionQualifier, x::RVec, i::Integer
+)
+    error_not_implemented(`diff`, mop, attr, x, i)
+end
+
+"""
+    $(TYPEDSIGNATURES)
+
+Return a 3D array `Dys` of first-order derivative values.
+`Dys[:, :, j]` is the Jacobian at `x[:, j]`."""
+function diff(
+    mop::AbstractProblem, attr::AbstractFunctionQualifier, x::RMat
+)
+    error_not_implemented(`diff`, mop, attr, x)
+end
+
+"""
+    $(TYPEDSIGNATURES)
+
+Return a 2D array `Dyis` of gradients for output `i` and the columns in `x`.
+`Dyis[:, j]` is the gradient at `x[:, j]`."""
+function diff(
+    mop::AbstractProblem, attr::AbstractFunctionQualifier, x::RMat, i::Integer
+)
+    error_not_implemented(`diff`, mop, attr, x, i)
+end
+
+# ### In-Place
+
+"""
+    $(TYPEDSIGNATURES)
+
+Modify `Dy` to hold Jacobian matrix for argument `x`."""
+function diff!(
+    Dy::RMat, mop::AbstractProblem, attr::AbstractFunctionQualifier, x::RVec
+)
+    error_not_implemented(`diff!`, Dy, mop, attr, x)
+end
+
+"""
+    $(TYPEDSIGNATURES)
+
+Modify `Dyi` to hold gradient vector for output `i` and argument `x`."""
+function diff!(
+    Dyi::RVec, mop::AbstractProblem, attr::AbstractFunctionQualifier, x::RVec, i::Integer
+)
+    error_not_implemented(`diff!`, Dyi, mop, attr, x, i)
+end
+
+"""
+    $(TYPEDSIGNATURES)
+
+Modify `Dys` to hold first-order derivative values.
+`Dys[:, :, j]` is the Jacobian at `x[:, j]`."""
+function diff!(
+    Dys::RTensor, mop::AbstractProblem, attr::AbstractFunctionQualifier, x::RMat
+)
+    error_not_implemented(`diff!`, Dys, mop, attr, x)
+end
+
+"""
+    $(TYPEDSIGNATURES)
+
+Modify `Dyis` to hold gradients for output `i` and the columns in `x`.
+`Dyis[:, j]` is the gradient at `x[:, j]`."""
+function diff!(
+    Dyis::RMat, mop::AbstractProblem, attr::AbstractFunctionQualifier, x::RMat, i::Integer
+)
+    error_not_implemented(`diff!`, Dyis, mop, attr, x, i)
+end
+
+# ## Differentiation (Matrix-Free)
+# ### Out-Of-Place
+
+"""
+    $(TYPEDSIGNATURES)
+
+Return Jacobian-vector-product at argument `x` and vector `y`."""
+function pushforward(
+    mop::AbstractProblem, attr::AbstractFunctionQualifier, x::RVec, y::RVec,
+)
+    error_not_implemented(`pushforward`, mop, attr, x, y)
+end
+#=
+"""
+    $(TYPEDSIGNATURES)
+
+Return scalar value for output `i` and argument `x`."""
+function pushforward(
+    mop::AbstractProblem, attr::AbstractFunctionQualifier, x::RVec, i::Integer
+)
+    error_not_implemented(`pushforward`, mop, attr, x, i)
+end
+
+"""
+    $(TYPEDSIGNATURES)
+
+Return matrix, each column has values for corresponding column in `x`."""
+function pushforward(
+    mop::AbstractProblem, attr::AbstractFunctionQualifier, x::RMat
+)
+    error_not_implemented(`pushforward`, mop, attr, x)
+end
+
+"""
+    $(TYPEDSIGNATURES)
+
+Return vector, each entry has a value for output `i` and the corresponding column in `x`."""
+function pushforward(
+    mop::AbstractProblem, attr::AbstractFunctionQualifier, x::RMat, i::Integer
+)
+    error_not_implemented(`pushforward`, mop, attr, x, i)
+end
+=#
+
+# ### In-Place
 
 # ## Internals
+# Print an informative error message:
+function error_not_implemented(
+    funcname, args...
+)
+    error("`$(funcname)` not implemented for arguments of type $(typeof(args)).")
+end
+
 # Are there user defined methods?
+@nospecialize
 function is_implemented(
-    @nospecialize(func::func_Type),
-    @nospecialize(args_Type::Type{<:Tuple{mop_Type, Vararg}})
-) where {
-    mop_Type <: AbstractProblem,
-    func_Type <: Function
-}
+    func, mop::AbstractProblem, args_Type
+)
+    return _exists_problem_method(func, mop, args_Type)
+end
+function _exists_problem_method(
+    func, mop::mop_Type, args_Type
+) where {mop_Type <: AbstractProblem}
+    args_Type = Tuple{mop_Type, args_Type.parameters...}
     m = static_which(func, args_Type, Val(false))
     if isnothing(m)
         return NotImplemented()
@@ -140,12 +423,10 @@ function is_implemented(
     end
     return IsImplemented()
 end
+@specialize
+
 # Is there an autodiff backend?
-function _backend_Type(::Type{<:AbstractProblem})
-    return Nothing
-end
-# If `_backend_Type` not `Nothing`, implement `_backend` accordingly:
-function _backend(::AbstractProblem)
+function ad_backend(::AbstractProblem)
     return nothing
 end
 
@@ -155,14 +436,17 @@ function Base.show(io::IO, mop::AbstractProblem)
     show_problem(io, mop)
     if !get(io, :compact, false)
         print(io, "\n\t| ")
-        print(io, "Variables=$(dim(mop, Variables)), ")
-        print(io, "VarBounds=$(var_bounds(mop_Type)), ")
-        print(io, "Objectives=$(dim(mop, Objectives)), ")
+        print(io, "VarBounds=$(var_bounds(mop)),")
         print(io, "\n\t| ")
-        print(io, "LinEqConstraints=$(dim(mop, LinEqConstraints)), ")
-        print(io, "LinIneqConstraints=$(dim(mop, LinIneqConstraints)), ")
-        print(io, "NonlinEqConstraints=$(dim(mop, NonlinEqConstraints)), ")
-        print(io, "NonlinIneqConstraints=$(dim(mop, NonlinIneqConstraints)) ")
+        print(io, "Variables=$(dim(mop, Variables())), ")
+        print(io, "\n\t| ")
+        print(io, "Objectives=$(dim(mop, Objectives())), ")
+        print(io, "\n\t| ")
+        print(io, "LinEqConstraints=$(dim(mop, LinEqConstraints())), ")
+        print(io, "LinIneqConstraints=$(dim(mop, LinIneqConstraints())), ")
+        print(io, "\n\t| ")
+        print(io, "NonlinEqConstraints=$(dim(mop, NonlinEqConstraints())), ")
+        print(io, "NonlinIneqConstraints=$(dim(mop, NonlinIneqConstraints())) ")
     end
 end
 
