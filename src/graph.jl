@@ -9,11 +9,11 @@
 
 # !!! note
 #     In certain situations, a bridge can itself perform all the necessary operations
-#     based on information inferred from the `provider`-`query`-tuple.
+#     based on information inferred from the `implementor`-`routine`-tuple.
 #     Then the hyper-edge points to "virtual" vertices, which are just assumed to be implemented.
 
 # The hypergraph idea allows us to compute shortest bridging paths.
-# But to do so quickly, we don't store the actual provider-query tuples 
+# But to do so quickly, we don't store the actual implementor-routine tuples 
 # or bridges (or bridge types) in the graph structure.
 # Instead, we take inspiration from 
 # [MathOptInterface](https://github.com/jump-dev/MathOptInterface.jl/blob/master/src/Bridges/graph.jl).

@@ -12,6 +12,73 @@ Supertype for multi-objective problems
 ```"""
 abstract type AbstractProblem end
 
+struct ProblemAction{func_Type, args_Type}
+    func :: func_Type
+end
+
+function ProblemAction(func::func_Type, args_Type::Type{<:Tuple}) where func_Type
+    return ProblemAction{func_Type, args_Type}(func)
+end
+
+function _args_Type(::ProblemAction{func_Type, args_Type}) where {func_Type, args_Type}
+    return args_Type
+end
+
+@nospecialize
+function is_implemented(
+    mop::AbstractProblem,
+    action::ProblemAction{func_Type, args_Type}
+) where {func_Type, args_Type}
+    @unpack func = action
+    return is_supported(mop, func, args_Type)
+end
+
+#=
+function is_supported(
+    mop::AbstractProblem,
+    func,
+    args_Types::Type...
+)
+    return is_supported(mop, func, Tuple{args_Types...})
+end
+=#
+function is_supported(
+    mop::AbstractProblem,
+    func, 
+    args_Type :: Type{<:Tuple}
+)
+    return _exists_problem_method(func, mop, args_Type)
+end
+
+function is_implemented(
+    bridge::AbstractBridge, 
+    mop::AbstractProblem,
+    action::ProblemAction{func_Type, args_Type}
+) where {func_Type, args_Type}
+    @unpack func = action
+    return bridge_supports(bridge, mop, func, args_Type)
+end
+function bridge_supports(
+    bridge::AbstractBridge,
+    mop::AbstractProblem,
+    func, 
+    args_Type
+)
+    return NotImplemented()
+end
+
+function perform_action(
+    action::ProblemAction{func_Type, args_Type},
+    mop::AbstractProblem,
+    args...
+) where {func_Type, args_Type}
+    @unpack func = action
+    aT = Tuple{typeof(mop), args_Type.parameters...}
+    #aT = Tuple{typeof(mop), typeof.(args)...}
+    Base.invoke(func, aT, mop, args...)
+end
+@specialize
+
 # The problem should indicate what precision is required:
 float_type(mop::AbstractProblem) = Float64
 
@@ -48,10 +115,22 @@ function alloc_primals(mop::AbstractProblem, attr::AbstractDimAttribute)
     return _undef_array(F, dim(mop, attr))
 end
 
+function alloc_primals_batch(
+    mop::AbstractProblem, attr::AbstractDimAttribute, num::Integer
+)
+    F = float_type(mop)
+    return _undef_array(F, dim(mop, attr), num)
+end
+
 # Single output value reference:
 function alloc_primal(mop::AbstractProblem, attr::AbstractDimAttribute, i::Integer)
     F = float_type(mop)
     return Ref(convert(F, NaN))
+end
+
+function alloc_primal_batch(mop::AbstractProblem, attr::AbstractDimAttribute, i::Integer, num::Integer)
+    F = float_type(mop)
+    return _undef_array(F, num)
 end
 
 # Transposed Jacobian:
@@ -60,6 +139,15 @@ function alloc_gradients(mop::AbstractProblem, attr::AbstractFunctionQualifier)
     n_in = dim(mop, Variables())
     n_out = dim(mop, attr)
     return _undef_array(F, n_in, n_out)
+end
+
+function alloc_gradients_batch(
+    mop::AbstractProblem, attr::AbstractFunctionQualifier, num::Integer
+)
+    F = float_type(mop)
+    n_in = dim(mop, Variables())
+    n_out = dim(mop, attr)
+    return _undef_array(F, n_in, n_out, num)
 end
 
 # Single output gradient:
@@ -149,21 +237,21 @@ end
 @specialize
 
 @nospecialize
-function is_implemented(
-    func :: typeof(constraint_matrices), 
+function is_supported(
     mop :: AbstractProblem, 
-    args_Type :: Type{<:Tuple{attr_Type}}
+    ::typeof(constraint_matrices),
+    args_Type::Type{<:Tuple{attr_Type}}
 ) where {attr_Type <: LinConstraints}
     attr = _attr_from_type(attr_Type)
-    return _is_implemented_constraint_matrices(
+    return _is_supported_constraint_matrices(
         Val(dim(mop, attr)), mop, args_Type)
 end
-function _is_implemented_constraint_matrices(
+function _is_supported_constraint_matrices(
     ::Val{0}, mop, args_Type
 )
     return IsImplemented()
 end
-function _is_implemented_constraint_matrices(
+function _is_supported_constraint_matrices(
     attr_dim_val, mop, args_Type
 )
     return _exists_problem_method(
@@ -405,16 +493,11 @@ end
 
 # Are there user defined methods?
 @nospecialize
-function is_implemented(
-    func, mop::AbstractProblem, args_Type
-)
-    return _exists_problem_method(func, mop, args_Type)
-end
 function _exists_problem_method(
     func, mop::mop_Type, args_Type
 ) where {mop_Type <: AbstractProblem}
-    args_Type = Tuple{mop_Type, args_Type.parameters...}
-    m = static_which(func, args_Type, Val(false))
+    _args_Type = Tuple{mop_Type, args_Type.parameters...}
+    m = static_which(func, _args_Type, Val(false))
     if isnothing(m)
         return NotImplemented()
     end
