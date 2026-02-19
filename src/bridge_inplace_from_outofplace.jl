@@ -5,10 +5,10 @@ struct inplace_from_outofplace_Bridge <: AbstractBridge end
 end
 
 const INPLACE_ACTION = Union{
-    ProblemAction{typeof(calc!), <:Tuple{AbstractFunctionQualifier, RVec, RVec}},
-    ProblemAction{typeof(calc!), <:Tuple{AbstractFunctionQualifier, RMat, RMat}},
-    ProblemAction{typeof(calc!), <:Tuple{AbstractFunctionQualifier, RRef, RVec, Integer}},
-    ProblemAction{typeof(calc!), <:Tuple{AbstractFunctionQualifier, RVec, RMat, Integer}},
+    AbstractProblemAction{typeof(calc!), <:Tuple{AbstractFunctionQualifier, RVec, RVec}},
+    AbstractProblemAction{typeof(calc!), <:Tuple{AbstractFunctionQualifier, RMat, RMat}},
+    AbstractProblemAction{typeof(calc!), <:Tuple{AbstractFunctionQualifier, RRef, RVec, Integer}},
+    AbstractProblemAction{typeof(calc!), <:Tuple{AbstractFunctionQualifier, RVec, RMat, Integer}},
 }
 
 @nospecialize
@@ -20,7 +20,7 @@ bridging_cost(
 @specialize
 
 function _required_oop_action(
-    ip_action :: ProblemAction{func_Type, args_Type}
+    ip_action :: AbstractProblemAction{func_Type, args_Type}
 ) where {func_Type, args_Type <: Tuple}
     @unpack func = ip_action
     return __required_oop_action(
@@ -34,7 +34,7 @@ function __required_oop_action(
     yT::Type{<:RVec}, 
     xT::Type{<:RVec}, 
 )
-    return ProblemAction(calc, Tuple{attrT, xT})
+    return ProblemActionTypes(calc, Tuple{attrT, xT})
 end
 
 function __required_oop_action(
@@ -43,7 +43,7 @@ function __required_oop_action(
     yT::Type{<:RMat}, 
     xT::Type{<:RMat}, 
 )
-    return ProblemAction(calc, Tuple{attrT, xT})
+    return ProblemActionTypes(calc, Tuple{attrT, xT})
 end
 
 function __required_oop_action(
@@ -53,7 +53,7 @@ function __required_oop_action(
     xT::Type{<:RVec}, 
     iT::Type{<:Integer}
 )
-    return ProblemAction(calc, Tuple{attrT, xT, iT})
+    return ProblemActionTypes(calc, Tuple{attrT, xT, iT})
 end
 
 function __required_oop_action(
@@ -63,7 +63,7 @@ function __required_oop_action(
     xT::Type{<:RMat}, 
     iT::Type{<:Integer}
 )
-    return ProblemAction(calc, Tuple{attrT, xT, iT})
+    return ProblemActionTypes(calc, Tuple{attrT, xT, iT})
 end
 
 function is_implemented(
@@ -134,7 +134,7 @@ function _inplace_from_outofplace_compute!(
     y :: yT,
     x :: xT
 ) where {
-    yUB<:RMat, xUB<:RMat,
+    yUB <: RMat, xUB <: RMat,
     attrT <: AbstractFunctionQualifier,
     yT <: yUB,
     xT <: xUB

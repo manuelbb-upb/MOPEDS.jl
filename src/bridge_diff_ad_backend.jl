@@ -4,14 +4,28 @@ struct bridge_diff_ad_calc_oop_Bridge <: AbstractDiffAdBridge end
 @concrete struct bridge_diff_ad_Prep <: AbstractPreparation
     bridge
     diff_action
-    inner_prep
+    inner_closure
     ad_prep
 end
 
-_diff_bridge_prep_Type(::bridge_diff_ad_calc_oop_Bridge                                                             )
+@concrete struct adClosure <: Function
+    inner_prep
+    mop
+    attr
+end
+
+function (cls::adClosure)(x, i::Integer...)
+    @unpack inner_prep, mop, attr = cls
+    return compute!(inner_prep, mop, attr, x, i...)
+end
+
+function (cls::adClosure)(y, x, i::Integer...)
+    @unpack inner_prep, mop, attr = cls
+    return compute!(inner_prep, mop, attr, y, x, i...)
+end
 
 const DIFF_ACTION = Union{
-    ProblemAction{typeof(diff), <:Tuple{AbstractFunctionQualifier, RVec}},
+    AbstractProblemAction{typeof(diff), <:Tuple{AbstractFunctionQualifier, RVec}},
 }
 
 @nospecialize
@@ -24,7 +38,7 @@ bridging_cost(
 
 function is_implemented(
     ::AbstractDiffAdBridge,
-    ::AbstractProblem,
+    mop::AbstractProblem,
     ::DIFF_ACTION
 )
     if !isa(ad_backend(mop), AbstractADType)
@@ -35,14 +49,14 @@ end
 
 function _required_primal_action(
     ::bridge_diff_ad_calc_oop_Bridge,
-    ::ProblemAction{typeof(diff), Tuple{attrT, xT}},
+    ::AbstractProblemAction{typeof(diff), Tuple{attrT, xT}},
 ) where {
     attrT <: AbstractFunctionQualifier,
     xT <: RVec
 }
     ## we want `x::RVec` instead of `x::xT` so that backends like 
     ## AutoForwardDiff() work, as they might pass dual numbers 
-    return ProblemAction(calc, Tuple{attrT, RVec})
+    return ProblemActionTypes(calc, Tuple{attrT, RVec})
 end
 
 function required_actions(
@@ -64,15 +78,18 @@ function prep(
     inner_prep = prep(
         executor, mop, _required_primal_action(bridge, diff_action)
     )
+    attr = _attr_from_type(_firstArg_Type(diff_action))
+    inner_closure = adClosure(
+        inner_prep, mop, attr
+    )
     ad_prep = _prepare_ad_backend(
-        mop,
         bridge, 
         diff_action,
-        inner_prep
+        inner_closure,
     )
-    return bridge_diff_ad_Prep(bridge, diff_action, inner_prep, ad_prep)
+    return bridge_diff_ad_Prep(bridge, diff_action, inner_closure, ad_prep)
 end
-
+#=
 function _ad_compute(
     x,
     mop, 
@@ -82,21 +99,35 @@ function _ad_compute(
 )
     return compute!(inner_prep, mop, attr, x, args...)
 end
+=#
 
 function _prepare_ad_backend(
-    mop::AbstractProblem,
     ::bridge_diff_ad_calc_oop_Bridge,
-    ::ProblemAction{typeof(diff), Tuple{attrT, xT}},
-    inner_prep
+    ::ProblemActionTypes{typeof(diff), Tuple{attrT, xT}},
+    inner_closure
 ) where {attrT<:AbstractFunctionQualifier, xT<:RVec}
     !isconcretetype(xT) && return nothing
-
+    
+    @unpack mop = inner_closure
     bcknd = ad_backend(mop)
     n_in = dim(mop, Variables())
-    attr = _attr_from_type(attrT)
     x = xT(undef, n_in)
+
     return DI.prepare_jacobian(
-        _ad_compute, bcknd, x, DI.Constant(mop), DI.Constant(attr), DI.Cache(inner_prep)
+        inner_closure, bcknd, x
+    )
+end
+
+function _prepare_ad_backend(
+    ::bridge_diff_ad_calc_oop_Bridge,
+    diff_action ::ProblemActionArgs{typeof(diff), Tuple{attrT, xT}},
+    inner_closure
+) where {attrT<:AbstractFunctionQualifier, xT<:RVec}
+    attr, x = diff_action.args
+    @unpack mop = inner_closure
+    bcknd = ad_backend(mop)
+    return DI.prepare_jacobian(
+        inner_closure, bcknd, x
     )
 end
 
@@ -104,15 +135,16 @@ function compute!(
     p::bridge_diff_ad_Prep,
     args...
 )
-    @unpack bridge, diff_action, inner_prep, ad_prep = p
+    @unpack bridge, diff_action, inner_closure, ad_prep = p
     
-    return _diff_ad_compute!(bridge, diff_action, inner_prep, args...)
+    return _diff_ad_compute!(bridge, diff_action, ad_prep, inner_closure, args...)
 end
 
 function _diff_ad_compute!(
     ::bridge_diff_ad_calc_oop_Bridge,
-    ::ProblemAction{typeof(diff), Tuple{attrT, xUB}},
-    inner_prep,
+    ::AbstractProblemAction{typeof(diff), Tuple{attrT, xUB}},
+    ad_prep::DI.Prep,
+    inner_closure,
     mop::AbstractProblem,
     attr::attrT,
     x::xT
@@ -124,4 +156,26 @@ function _diff_ad_compute!(
     bcknd = ad_backend(mop)
     x = convert(xUB, x)
 
+    return DI.jacobian(
+        inner_closure, ad_prep, bcknd, x
+    ) |> transpose
+end
+
+function _diff_ad_compute!(
+    ::bridge_diff_ad_calc_oop_Bridge,
+    ::AbstractProblemAction{typeof(diff), Tuple{attrT, xUB}},
+    ad_prep::Nothing,
+    inner_closure,
+    mop::AbstractProblem,
+    attr::attrT,
+    x::xT
+) where {
+    attrT <: AbstractFunctionQualifier,
+    xUB <: RVec,
+    xT <: xUB
+}
+    bcknd = ad_backend(mop)
+    return DI.jacobian(
+        inner_closure, bcknd, x
+    ) |> transpose
 end

@@ -27,6 +27,7 @@ function is_implemented(
 ) 
     return NotImplemented()
 end
+_action_enabled_by_other(action, other_action) = false
 @specialize
 
 # ## Bridges
@@ -218,7 +219,7 @@ function _node(
 )
     @unpack bridges, graph, node_dict = executor
     ## is node already in graph?
-    node_key = (implementor, action) 
+    node_key = (implementor, action)
     nd = get(node_dict, node_key, nothing)    
     !isnothing(nd) && return nd
     
@@ -246,16 +247,9 @@ function _get_super(
 ) where D
     nd = def_val
     implementor, action = node_key
-    aT = _args_Type(action)
-    @unpack func = action
     for ((_implementor, _action), _nd) in pairs(node_dict)
         implementor != _implementor && continue
-        _func = _action.func
-        _func !== func && continue
-        _aT = _args_Type(_action)
-        if aT <: _aT 
-            ## this could/should certainly be optimized
-            ## also, we implicitly assume concrete type parameters in action
+        if _action_enabled_by_other(action, _action)
             nd = _nd
             break
         end

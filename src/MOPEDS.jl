@@ -116,6 +116,7 @@ include("problem_interface.jl")
 include("lin_constraints.jl")
 include("bridge_batch_from_unbatched.jl")
 include("bridge_inplace_from_outofplace.jl")
+include("bridge_diff_ad_backend.jl")
 
 #include("vector_functions.jl")
 #include("bridge_matrices_from_primals.jl")

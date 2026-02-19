@@ -12,22 +12,85 @@ Supertype for multi-objective problems
 ```"""
 abstract type AbstractProblem end
 
-struct ProblemAction{func_Type, args_Type}
+abstract type AbstractProblemAction{func_Type, args_Type} end
+
+@nospecialize
+function _firstArg_Type(
+    action::AbstractProblemAction{func_Type, args_Type}
+) where {
+    func_Type, args_Type <: Tuple
+}
+    return first(args_Type.parameters)
+end
+
+function (action::AbstractProblemAction)(mop, args...)
+    return _eval_problem_action(action, mop, args)
+end
+
+function _eval_problem_action(
+    action::AbstractProblemAction{func_Type, args_Type},
+    mop,
+    args::aT
+) where {
+    func_Type,
+    args_Type,
+    aT <: args_Type
+}
+    @unpack func = action
+    return func(mop, args...)
+end
+
+function _eval_problem_action(
+    action::AbstractProblemAction,
+    mop,
+    args
+)
+    error("argument types don't match action definition.")
+end
+
+function _action_enabled_by_other(
+    ::AbstractProblemAction{func_Type, aT},
+    ::AbstractProblemAction{func_Type, _aT}
+) where {func_Type, _aT, aT<:_aT}
+    return true
+end
+@specialize
+
+struct ProblemActionTypes{
+    func_Type, args_Type
+} <: AbstractProblemAction{func_Type, args_Type}
     func :: func_Type
 end
 
-function ProblemAction(func::func_Type, args_Type::Type{<:Tuple}) where func_Type
-    return ProblemAction{func_Type, args_Type}(func)
+struct ProblemActionArgs{
+    func_Type, args_Type
+} <: AbstractProblemAction{func_Type, args_Type}
+    func :: func_Type
+    args :: args_Type
 end
 
-function _args_Type(::ProblemAction{func_Type, args_Type}) where {func_Type, args_Type}
+function ProblemActionTypes(
+    func::func_Type, args...
+) where func_Type
+    return ProblemActionTypes(func, typeof(args))
+end
+
+function ProblemActionTypes(
+    func::func_Type, args_Type::Type{<:Tuple}
+) where func_Type
+    return ProblemActionTypes{func_Type, args_Type}(func)
+end
+
+function _args_Type(
+    ::AbstractProblemAction{func_Type, args_Type}
+) where {func_Type, args_Type}
     return args_Type
 end
 
 @nospecialize
 function is_implemented(
     mop::AbstractProblem,
-    action::ProblemAction{func_Type, args_Type}
+    action::AbstractProblemAction{func_Type, args_Type}
 ) where {func_Type, args_Type}
     @unpack func = action
     return is_supported(mop, func, args_Type)
@@ -53,7 +116,7 @@ end
 function is_implemented(
     bridge::AbstractBridge, 
     mop::AbstractProblem,
-    action::ProblemAction{func_Type, args_Type}
+    action::AbstractProblemAction{func_Type, args_Type}
 ) where {func_Type, args_Type}
     @unpack func = action
     return bridge_supports(bridge, mop, func, args_Type)
@@ -68,14 +131,15 @@ function bridge_supports(
 end
 
 function perform_action(
-    action::ProblemAction{func_Type, args_Type},
+    action::AbstractProblemAction{func_Type, args_Type},
     mop::AbstractProblem,
     args...
 ) where {func_Type, args_Type}
-    @unpack func = action
-    aT = Tuple{typeof(mop), args_Type.parameters...}
-    #aT = Tuple{typeof(mop), typeof.(args)...}
-    Base.invoke(func, aT, mop, args...)
+    #src @unpack func = action
+    #src aT = Tuple{typeof(mop), args_Type.parameters...}
+    #src #aT = Tuple{typeof(mop), typeof.(args)...}
+    #src Base.invoke(func, aT, mop, args...)
+    return action(mop, args...)
 end
 @specialize
 

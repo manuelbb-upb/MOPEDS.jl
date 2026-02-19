@@ -5,11 +5,11 @@ struct batch_from_unbatched_Bridge <: AbstractBridge end
 end
 
 const BATCHED_ACTION = Union{
-    ProblemAction{typeof(calc), <:Tuple{AbstractFunctionQualifier, RMat}},
-    ProblemAction{typeof(calc), <:Tuple{AbstractFunctionQualifier, RMat, Integer}},
-    ProblemAction{typeof(calc!), <:Tuple{AbstractFunctionQualifier, RMat, RMat}},
-    ProblemAction{typeof(calc!), <:Tuple{AbstractFunctionQualifier, RVec, RMat, Integer}},
-    ProblemAction{typeof(diff), <:Tuple{AbstractFunctionQualifier, RMat}},
+    AbstractProblemAction{typeof(calc), <:Tuple{AbstractFunctionQualifier, RMat}},
+    AbstractProblemAction{typeof(calc), <:Tuple{AbstractFunctionQualifier, RMat, Integer}},
+    AbstractProblemAction{typeof(calc!), <:Tuple{AbstractFunctionQualifier, RMat, RMat}},
+    AbstractProblemAction{typeof(calc!), <:Tuple{AbstractFunctionQualifier, RVec, RMat, Integer}},
+    AbstractProblemAction{typeof(diff), <:Tuple{AbstractFunctionQualifier, RMat}},
 }
 
 @nospecialize
@@ -21,7 +21,7 @@ bridging_cost(
 @specialize
 
 function _required_unbatched_action(
-    action :: ProblemAction{func_Type, args_Type}
+    action :: AbstractProblemAction{func_Type, args_Type}
 ) where {func_Type, args_Type <: Tuple}
     @unpack func = action
     return __required_unbatched_action(
@@ -36,8 +36,7 @@ function __required_unbatched_action(
 )
     eT = _eltype_ub(XT)
     xT = AbstractVector{<:eT}
-    #src xT = _similar_array_type(Val(1), XT)
-    return ProblemAction(calc, Tuple{attrT, xT})
+    return ProblemActionTypes(calc, Tuple{attrT, xT})
 end
 
 function __required_unbatched_action(
@@ -48,8 +47,7 @@ function __required_unbatched_action(
 )
     eT = _eltype_ub(XT)
     xT = AbstractVector{<:eT}
-    #src xT = _similar_array_type(Val(1), XT)
-    return ProblemAction(calc, Tuple{attrT, xT, iT})
+    return ProblemActionTypes(calc, Tuple{attrT, xT, iT})
 end
 
 function __required_unbatched_action(
@@ -64,7 +62,7 @@ function __required_unbatched_action(
     eyT = _eltype_ub(YT)
     yT = AbstractVector{<:eyT}
 
-    return ProblemAction(calc!, Tuple{attrT, yT, xT})
+    return ProblemActionTypes(calc!, Tuple{attrT, yT, xT})
 end
 
 function __required_unbatched_action(
@@ -80,7 +78,7 @@ function __required_unbatched_action(
     eyT = _eltype_ub(YT)
     yT = ZeroDimArray{<:eyT}
 
-    return ProblemAction(calc!, Tuple{attrT, yT, xT, iT})
+    return ProblemActionTypes(calc!, Tuple{attrT, yT, xT, iT})
 end
 
 function __required_unbatched_action(
@@ -90,7 +88,7 @@ function __required_unbatched_action(
 )
     eT = _eltype_ub(XT)
     xT = AbstractVector{<:eT}
-    return ProblemAction(diff, Tuple{attrT, xT})
+    return ProblemActionTypes(diff, Tuple{attrT, xT})
 end
 
 function is_implemented(
