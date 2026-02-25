@@ -36,6 +36,14 @@ function _undef_array(T::DataType, sz...)
     return Array{T}(undef, sz...)
 end
 
+@generated function _typed_array_type(
+    ::Type{arrT}, ::Type{elT}
+) where {elT, N, T, arrT <: AbstractArray{<:T, N}}
+    W = Base.typename(arrT).wrapper
+    newT = W{elT, N}
+    :($newT)
+end
+
 @generated function _eltype_ub(
     ::Type{arrT}
 ) where {arrT <: AbstractArray}
@@ -48,6 +56,21 @@ end
         elT = elT.ub
     end
     :($elT)
+end
+
+@generated function _eltype_ub_tuple(
+    ::Type{args_Type}
+) where {args_Type <: Tuple}
+    ubs = ()
+    for arrT in args_Type.parameters
+        eT = if arrT <: AbstractArray
+            _eltype_ub(arrT)
+        else
+            arrT
+        end
+        ubs = push!!(ubs, eT)
+    end
+    :($ubs)
 end
 
 """
@@ -113,10 +136,11 @@ include("graph.jl")
 include("bridging_interface.jl")
 
 include("problem_interface.jl")
+include("problem_actions.jl")
 include("lin_constraints.jl")
-include("bridge_batch_from_unbatched.jl")
+#include("bridge_batch_from_unbatched.jl")
 include("bridge_inplace_from_outofplace.jl")
-include("bridge_diff_ad_backend.jl")
+#include("bridge_diff_ad_backend.jl")
 
 #include("vector_functions.jl")
 #include("bridge_matrices_from_primals.jl")

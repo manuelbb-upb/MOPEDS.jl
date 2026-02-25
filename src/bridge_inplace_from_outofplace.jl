@@ -4,12 +4,22 @@ struct inplace_from_outofplace_Bridge <: AbstractBridge end
     inner_prep
 end
 
-const INPLACE_ACTION = Union{
+const INPLACE_ACTION = AbstractProblemFuncAction{
+    <:AbstractFunctionQualifier,
+    <:ProblemFunctionSpec{
+        FuncInPlace, 
+        <:AbstractFunctionOrderTrait, 
+        <:AbstractBatchedTrait, 
+        <:AbstractCovalenceTrait
+    },
+    <:Tuple, <:Tuple, <:Tuple
+}
+#=Union{
     AbstractProblemAction{typeof(calc!), <:Tuple{AbstractFunctionQualifier, RVec, RVec}},
     AbstractProblemAction{typeof(calc!), <:Tuple{AbstractFunctionQualifier, RMat, RMat}},
     AbstractProblemAction{typeof(calc!), <:Tuple{AbstractFunctionQualifier, RRef, RVec, Integer}},
     AbstractProblemAction{typeof(calc!), <:Tuple{AbstractFunctionQualifier, RVec, RMat, Integer}},
-}
+}=#
 
 @nospecialize
 bridging_cost(
@@ -17,54 +27,6 @@ bridging_cost(
     ::AbstractProblem,
     ::INPLACE_ACTION
 ) = 0.1
-@specialize
-
-function _required_oop_action(
-    ip_action :: AbstractProblemAction{func_Type, args_Type}
-) where {func_Type, args_Type <: Tuple}
-    @unpack func = ip_action
-    return __required_oop_action(
-        func, args_Type.parameters...
-    )
-end
-
-function __required_oop_action(
-    ::typeof(calc!),
-    attrT::Type{<:AbstractFunctionQualifier}, 
-    yT::Type{<:RVec}, 
-    xT::Type{<:RVec}, 
-)
-    return ProblemActionTypes(calc, Tuple{attrT, xT})
-end
-
-function __required_oop_action(
-    ::typeof(calc!),
-    attrT::Type{<:AbstractFunctionQualifier}, 
-    yT::Type{<:RMat}, 
-    xT::Type{<:RMat}, 
-)
-    return ProblemActionTypes(calc, Tuple{attrT, xT})
-end
-
-function __required_oop_action(
-    ::typeof(calc!),
-    attrT::Type{<:AbstractFunctionQualifier}, 
-    yT::Type{<:RRef}, 
-    xT::Type{<:RVec}, 
-    iT::Type{<:Integer}
-)
-    return ProblemActionTypes(calc, Tuple{attrT, xT, iT})
-end
-
-function __required_oop_action(
-    ::typeof(calc!),
-    attrT::Type{<:AbstractFunctionQualifier}, 
-    yT::Type{<:RVec}, 
-    xT::Type{<:RMat}, 
-    iT::Type{<:Integer}
-)
-    return ProblemActionTypes(calc, Tuple{attrT, xT, iT})
-end
 
 function is_implemented(
     ::inplace_from_outofplace_Bridge,
@@ -83,6 +45,28 @@ function required_actions(
         _required_oop_action(ip_action),
     )
 end
+@specialize
+
+function _required_oop_action(
+    ip_action :: AbstractProblemFuncAction{
+        attr_Type, spec_Type, outArgs_Type, mutArgs_Type, inArgs_Type}
+) where {attr_Type, spec_Type, outArgs_Type, mutArgs_Type, inArgs_Type}
+    attr = _attr(ip_action)
+    ip_spec = _spec(ip_action)
+    oop_spec = ProblemFunctionSpec(
+        FuncOutOfPlace(), _order(ip_spec), _batched(ip_spec), _covalence(ip_spec)
+    )
+    oop_outArgs_Type = if outArgs_Type !== Tuple{}
+        ## if in-place action returns something, the out-of-place action should too
+        Tuple{outArgs_Type.parameters..., mutArgs_Type.parameters...}
+    else
+        ## otherwise, out-of-place action should return what is mutated by inplace-action
+        mutArgs_Type
+    end
+    return ProblemFuncActionTypes(attr, oop_spec;
+        inArgs_Type, mutArgs_Type = Tuple{}, outArgs_Type = oop_outArgs_Type
+    )
+end
 
 function prep(
     ::inplace_from_outofplace_Bridge,
@@ -97,91 +81,44 @@ end
 
 function compute!(
     p::inplace_from_outofplace_Prep,
+    mop::AbstractProblem,
     args...
 )
     @unpack ip_action, inner_prep = p
-    @unpack func = ip_action
-    args_Type = _args_Type(ip_action)
-    return _inplace_from_outofplace_compute!(
-        func, args_Type, inner_prep, args...)
-end
+   
+    ni = _num_inArgs(ip_action)
+    nm = _num_mutArgs(ip_action)
+    no = _num_outArgs(ip_action)
+    @assert length(args) == nm + ni "Argument length ($(length(args))) mismatch. Besides `mop`, there should be $(nm) mutable and $(ni) other input arguments."
 
-function _inplace_from_outofplace_compute!(
-    ::typeof(calc!),
-    ip_args_Type::Type{<:Tuple{attrT, yUB, xUB}},
-    inner_prep,
-    mop,
-    attr::attrT,
-    y :: yT,
-    x :: xT
-) where {
-    yUB<:RVec, xUB<:RVec,
-    attrT <: AbstractFunctionQualifier,
-    yT <: yUB,
-    xT <: xUB
-}
-    _y = compute!(inner_prep, mop, attr, x)
-    copyto!(y, _y)
-    return nothing
-end
+    lm = _lenval_mutArgs(ip_action)
+    args_m, args_i = Base.IteratorsMD.split(args, lm)
+    res = compute!(inner_prep, mop, args_i...)
+    
+    lo = _lenval_outArgs(ip_action)
 
-function _inplace_from_outofplace_compute!(
-    ::typeof(calc!),
-    ip_args_Type::Type{<:Tuple{attrT, yUB, xUB}},
-    inner_prep,
-    mop,
-    attr::attrT,
-    y :: yT,
-    x :: xT
-) where {
-    yUB <: RMat, xUB <: RMat,
-    attrT <: AbstractFunctionQualifier,
-    yT <: yUB,
-    xT <: xUB
-}
-    _y = compute!(inner_prep, mop, attr, x)
-    copyto!(y, _y)
-    return nothing
-end 
+    if lo === Val(0)
+        if lm === Val(1)
+            copyto!(only(args_m), res)
+        else
+            for i = 1 : nm
+                copyto!(args_m[i], res[i])
+            end
+        end
+        return nothing
+    end
 
-function _inplace_from_outofplace_compute!(
-    ::typeof(calc!),
-    ip_args_Type::Type{<:Tuple{attrT, yUB, xUB, iUB}},
-    inner_prep,
-    mop,
-    attr::attrT,
-    y :: yT,
-    x :: xT,
-    i :: iT
-) where {
-    yUB<:RRef, xUB<:RVec, iUB<:Integer,
-    attrT <: AbstractFunctionQualifier,
-    yT <: yUB,
-    xT <: xUB,
-    iT <: iUB
-}
-    _y = compute!(inner_prep, mop, attr, x, i)
-    y[] = _y   
-    return nothing
-end
+    if !isa(res, Tuple)
+        res = (res,)
+    end
 
-function _inplace_from_outofplace_compute!(
-    ::typeof(calc!),
-    ip_args_Type::Type{<:Tuple{attrT, yUB, xUB, iUB}},
-    inner_prep,
-    mop,
-    attr::attrT,
-    y :: yT,
-    x :: xT,
-    i :: iT
-) where {
-    yUB<:RVec, xUB<:RMat, iUB<:Integer,
-    attrT <: AbstractFunctionQualifier,
-    yT <: yUB,
-    xT <: xUB,
-    iT <: iUB
-}
-    _y = compute!(inner_prep, mop, attr, x, i)
-    copyto!(y, _y)
-    return nothing
+    ret, res = Base.IteratorsMD.split(res, lo)
+ 
+    for i = 1 : nm
+        copyto!(args_m[i], res[i])
+    end
+    if lo === Val(1)
+        return only(ret)
+    end
+    return ret
 end

@@ -223,8 +223,10 @@ function _node(
     nd = get(node_dict, node_key, nothing)    
     !isnothing(nd) && return nd
     
-    nd = _get_super(node_dict, node_key, nothing)
-    !isnothing(nd) && return nd
+    #scr #TODO: re-enable, maybe optionally?
+    #src        problem: unsuccessful nodes get returned too
+    #src nd = _get_super(node_dict, node_key, nothing)
+    #src !isnothing(nd) && return nd
 
     ## create new node
     nd = add_node!(graph)
@@ -240,6 +242,7 @@ function _node(
     return nd
 end
 
+#=
 function _get_super(
     node_dict, 
     @nospecialize(node_key), 
@@ -256,6 +259,7 @@ function _get_super(
     end
     return nd::Union{Node, D}
 end
+=#
 
 # Like with nodes, bridges/edges are only added if they support a certain function call.
 function _maybe_add_bridge!(
@@ -331,7 +335,6 @@ function prep(
         return SuccessfulPrep(action)
     end
     _bellman_ford!(executor.graph)
-    @show n.index, executor.graph.dist[n.index]
     if isinf(executor.graph.dist[n.index])
         return UnsuccessfulPrep(action)
     end
@@ -382,8 +385,8 @@ function _prep_node(
             _e = @set e.cost = Inf
             deleteat!(es, i)
             insert!(es, i, _e)
-            ## TODO modifying an array during iteration is dangerous
-            ##      alternative: make `Edge` mutable?
+            #scr TODO modifying an array during iteration is dangerous
+            #scr      alternative: make `Edge` mutable?
         end
     end
     graph.dist[ni] = Inf
