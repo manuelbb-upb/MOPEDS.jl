@@ -53,6 +53,8 @@ end
     dist :: Vector{Float64} = []
     last_correct_ref :: Base.RefValue{Int} = Ref(0)
     best :: Vector{Int} = []
+    marked :: Vector{Bool} = []
+    edge_marks :: Vector{Vector{Bool}} = []
 end
 
 # ## Construction Functions
@@ -63,6 +65,11 @@ function Base.empty!(graph::Graph)
     empty!(dist)
     empty!(best)
     last_correct_ref[] = 0
+    
+    @unpack marked, edge_marks = graph
+    empty!(marked)
+    empty!(edge_marks)
+
     return graph
 end
 # Helper to add a new node and return it:
@@ -71,13 +78,62 @@ function add_node!(graph)
     push!(edges, Edge[])
     push!(best, 0)
     push!(dist, Inf)
+
+    @unpack marked, edge_marks = graph
+    push!(marked, false)
+    push!(edge_marks, Bool[])
+
     return Node(length(dist))
 end
 
 # Helper for pushing an `edge` starting at `node`: 
 function add_edge!(graph, node, edge)
     push!(graph.edges[node.index], edge)
+
+    graph.marked[node.index] = false
+    push!(graph.edge_marks[node.index], false)
     return edge
+end
+
+function _dfs_dists!(graph::Graph)
+    ni = 1
+    while ni > 0
+        ni = 0
+        for (i, m) = enumerate(graph.marked)
+            if !m
+                ni = i
+                break
+            end
+        end
+        _dfs_visit!(graph, ni)
+    end
+    return graph
+end
+
+function _dfs_visit!(graph, ni)
+    iszero(ni) && return 0.0
+    d = graph.dist[ni]
+    graph.marked[ni] && return d
+    
+    bi = graph.best[ni]
+    edge_marks = graph.edge_marks[ni]
+    for (i, edge) in enumerate(graph.edges[ni])
+        edge_marks[i] && continue
+        edge_marks[i] = true
+        di = edge.cost
+        for m in edge.added_nodes
+            di += _dfs_visit!(graph, m.index)
+        end
+        isinf(di) && continue
+        if di < d
+            d = di
+            bi = edge.bridge_index
+        end
+    end
+    graph.dist[ni] = d
+    graph.best[ni] = bi
+    graph.marked[ni] = true
+    return d
 end
 
 # ## Bellman Ford -- Shortest Path
@@ -102,6 +158,7 @@ function _bellman_ford!(graph::Graph)
                 graph,
                 graph.dist[i],
                 graph.edges[i],
+                graph.edge_marks[i]
             )
             if !iszero(best_index)
                 graph.dist[i] = dist
@@ -120,9 +177,12 @@ function _updated_dist(
     graph::Graph,
     current::Float64,
     edges::Vector{Edge},
+    edge_marks::Vector{Bool}
 )
     bridge_index = 0
-    for edge in edges
+    for (i, edge) in enumerate(edges)
+        edge_marks[i] && continue
+        edge_marks[i] = true
         dist = _dist(graph, edge)
         if isinf(dist)
             continue
@@ -142,7 +202,7 @@ function _dist(graph::Graph, edge::Edge)
 end
 
 function _dist(graph::Graph, nodes::Vector{<:Node})
-    dist = 0
+    dist = 0.0
     for node in nodes
         d = _dist(graph, node)
         if isinf(d)
@@ -157,5 +217,5 @@ end
 function _dist(graph::Graph, node::Node)
     ni = node.index
     ## zero-index: implemented function call ⇒ no cost
-    return iszero(ni) ? 0 : graph.dist[ni]
+    return iszero(ni) ? 0.0 : graph.dist[ni]
 end

@@ -1,33 +1,31 @@
 # # Hypergraph Types
-#
-# ## Introduction
-# This contains an interface to enable bridging of computation requests inspired 
-# by the bridging mechanism in `MathOptInterface`.
-# The interface enables the construction of a computation hypergraph,
-# with computation nodes and fallbacks.
-# A computation node is defined by a `funcType`-`args_Type`-tuple.
-# Hyperedges represent bridges, i.e., fallback transformations.
-# When a shortest path has been computed, arguments `args...` are propagated along the path
-# to evaluate the starting node.
-#
+
 # The actual graph structure does not depend on the types of nodes and arguments and
 # is defined in `graph.jl`. 
 
-# ## Method Implementation Trait
+# ## Action Implementation Trait
+@nospecialize
+function perform_action(
+    implementor, action, args...
+)
+    error("`perform_action` not specialized.")
+end
+@specialize
+
 # Whether or not a suitable method exists is indicated with a trait:
 abstract type AbstractImplementedTrait end
 struct IsImplemented <: AbstractImplementedTrait end
 struct NotImplemented <: AbstractImplementedTrait end
+struct MaybeImplemented <: AbstractImplementedTrait end
 
 # The trait is queried with `is_implemented`.
 # This trait function can be specialized:
 @nospecialize
 function is_implemented(
-    implementor, action
+    implementor, action, args...
 ) 
     return NotImplemented()
 end
-_action_enabled_by_other(action, other_action) = false
 @specialize
 
 # ## Bridges
@@ -38,141 +36,128 @@ abstract type AbstractBridge end
 # methods should be implemented.
 @nospecialize
 function is_implemented(
-    bridge::AbstractBridge, implementor, action
+    bridge::AbstractBridge, implementor, action, args...
 )
     return NotImplemented()
-end
-
-function required_actions(
-    bridge::AbstractBridge, implementor, action
-)
-    return ()
-end
-@specialize
-
-# Optionally, define a bridging cost:
-@nospecialize
-function bridging_cost(
-    bridge::AbstractBridge, implementor, action
-)
-    return 1.0
 end
 @specialize
 
 # ## Preparation and Computation
 
 abstract type AbstractBridgingExecutor end
+abstract type AbstractPreparation end
+
+@concrete struct UnuccessfulPrep <: AbstractPreparation
+    action
+end
+
+@concrete struct PassthroughPrep <: AbstractPreparation
+    action
+end
 
 @nospecialize
-# We can derive a compact helper:
-function bridged_compute!(
+function compute(
+    prep::AbstractPreparation,
+    implementor, args...
+)
+    error("`compute` not specialized.")
+end
+
+function compute(
+    prep::UnuccessfulPrep, 
+    implementor, args...
+)
+    @unpack action  = p
+    error("`UnuccessfulPrep` for action $(action) and implementor $(implementor).")
+end
+
+function compute(
+    prep::PassthroughPrep, 
+    implementor, args...
+)
+    @unpack action = prep
+    return perform_action(implementor, action, args...)
+end
+@specialize
+
+@nospecialize
+function prepare!(
     executor::AbstractBridgingExecutor, 
-    implementor,
+    implementor, 
     action,
     args...
 )
-    p = prep(executor, implementor, action)
-    return compute!(p, implementor, args...)
+    if is_implemented(implementor, action, args...) === IsImplemented()
+        return PassthroughPrep(action)
+    end
+    return UnuccessfulPrep(action)
 end
 
-function prep(
+function prepare_bridge!(
     executor::AbstractBridgingExecutor, 
-    implementor, 
-    action
-)
-    throw(MissingMethodError(prep, (implementor, action)))
-end
-@specialize
-
-# When everything is set up, there is a two-stage execution procedure to
-# actually perform a queried function call.
-# First, some `AbstractPreparation` is instantiated.
-# This object is then used to execute the function calls -- with varying argument values
-# (but not varying types or sizes).
-# This is very similar to how `DifferentiationInterface` works.
-# Note also that `prep` resembles `concrete_bridge_type` in `MathOptInterface`.
-abstract type AbstractPreparation end
-
-# For a bridge to work, `prep` has to be specialized and return some `AbstractPreparation`
-# object.
-# The argument `executor` is needed to prepare successor calls/bridges with `prep` or to use
-# `bridged_compute!`, e.g., in virtual nodes:
-@nospecialize
-function prep(
     bridge::AbstractBridge, 
-    executor::AbstractBridgingExecutor, 
     implementor, 
-    action
+    action,
+    args...
 )
-    #throw(MissingMethodError(prep, (bridge, executor, implementor, action)))
-    return nothing
-end
-@specialize
-
-# Then, `compute!` has to be specialized to return the value for `args...`:
-@nospecialize
-function compute!(prep::AbstractPreparation, implementor, args...)
-    throw(MissingMethodError(compute!, (implementor, args...)))
-end
-@specialize
-
-# ### Default Preparation Objects
-
-# When there is no path in the hyper-graph, an `UnsuccessfulPrep` is returned:
-@concrete struct UnsuccessfulPrep <: AbstractPreparation
-    action
+    return UnuccessfulPrep(action), Inf
 end
 
-@nospecialize
-# It just errors:
-function compute!(p::UnsuccessfulPrep, implementor, args...)
-    @unpack action  = p
-    error("UnsuccessfulPrep for action $(action) and implementor $(implementor).")
-end
-@specialize
-
-# If a function call is supported, then we just wrap the function:
-@concrete struct SuccessfulPrep <: AbstractPreparation 
-    action
-end
-
-@nospecialize
-# This enables us to specialize `compute!` based on dispatch:
-function compute!(prep::SuccessfulPrep, implementor, args...)
-    @unpack action = prep
-    return perform_action(action, implementor, args...)
-end
-#=
-@generated function _compute_succ(
-    func, first_arg, args...
+function finalize_preparation(
+    executor::AbstractBridgingExecutor,
+    prep::AbstractPreparation,
+    implementor, action, args...
 )
-    invoke_args_Type = Tuple{first_arg, args...}
-    return :(invoke(func, $(invoke_args_Type), first_arg, args...))
-end
-=#
-function perform_action(action, implementor, args...)
-    throw(MissingMethodError(perform_action, (action, implementor, args...)))
+    return prep
 end
 @specialize
 
 # ## BridgedWrapper
 
-# This then enables us to build a minimal wrapper storing all the bridges,
-# a type-stable graph, and a dict for quick retrieval of nodes for specific
-# function calls (based on the call signature).
-# `BridgedWrapper` is loosely inspired by the `LazyBridgeOptimizer` in `MathOptInterface`.
 @kwdef struct BridgedWrapper{
     bridges_Type
 } <: AbstractBridgingExecutor
     bridges :: bridges_Type = ()
     graph :: Graph = Graph()
     node_dict :: IdDict{Tuple, Node} = IdDict{Tuple, Node}()
+
+    cache_key :: Base.RefValue{Int} = Ref(0)
+    cache :: Dict{Tuple{Int,Int}, Vector{Node}} = Dict{Tuple{Int,Int}, Vector{Node}}()
     #src #TODO store `implementor` as field?
     #src #TODO have a (type-instable) cache dict?
     #src       idea: have `required_actions` return data 
     #src       for `prep(executor, implementor, action)`
     #src       to simplify writing bridges
 end
+
+Base.@kwdef @concrete struct PrepWithMeta <: AbstractPreparation
+    node :: Node
+    prep <: AbstractPreparation
+    bridge_index :: Int = 0
+    dist :: Float64 = 0.0
+end
+
+@nospecialize
+function compute(
+    nprep::PrepWithMeta, args...
+)
+    @unpack prep = nprep
+    return compute(prep, args...)
+end
+
+function finalize_preparation(
+    executor::AbstractBridgingExecutor,
+    prep::PrepWithMeta,
+    implementor, action, args...
+)
+    @unpack node, bridge_index, dist = prep
+    _prep = prep.prep
+    return PrepWithMeta(;
+        node, bridge_index, dist,
+        prep = finalize_preparation(executor, _prep, implementor, action, args...)
+    )
+end
+@specialize
 
 # More compact printing:
 function Base.show(io::IO, executor::BridgedWrapper)
@@ -184,189 +169,157 @@ end
 function reset!(executor::BridgedWrapper)
     empty!(executor.graph)
     empty!(executor.node_dict)
+
+    executor.cache_key[] = 0
+    empty!(executor.cache)
     return executor
 end
 
-# ### Adding Nodes to Wrapped Graph
-# A node is only added for unimplemented function call signatures.
-function node(
+@nospecialize
+function prepare!(
+    executor::BridgedWrapper, 
+    implementor, 
+    action,
+    args...
+)
+    if is_implemented(implementor, action, args...) === IsImplemented()
+        return PrepWithMeta(;
+            node = Node(0),
+            prep = PassthroughPrep(action)
+        )
+    end
+    return add_node_and_prepare!(executor, implementor, action, args...) :: PrepWithMeta
+end
+@specialize
+
+# `NotImplemented`, actually add a node to the graph:
+function add_node_and_prepare!(
     executor::BridgedWrapper, 
     @nospecialize(implementor),
-    @nospecialize(action), 
+    @nospecialize(action),
+    @nospecialize(args...)
 )
-    return _node(
-        is_implemented(implementor, action), 
-        executor, implementor, action
+    @unpack node_dict = executor
+    ## is node already in graph?
+    node_key = (implementor, action, typeof(args))
+    nd = get(node_dict, node_key, nothing)
+    return _add_node_and_prepare!(
+        executor, nd, node_key, implementor, action, args...
     )
 end
 
-# `IsImplemented`, return trivial node:
-function _node(
-    ::IsImplemented, 
+function _add_node_and_prepare!(
     executor::BridgedWrapper, 
+    nd::Node, 
+    @nospecialize(node_key),
     @nospecialize(implementor),
-    @nospecialize(action)
+    @nospecialize(action),
+    @nospecialize(args...)
 )
-    return Node(0)
+    if nd.index == 0
+        return PrepWithMeta(;
+            node = nd,
+            prep = PassthroughPrep(action)
+        )
+    end
+    bi = executor.graph.best[nd.index]
+    brdg = executor.bridges[bi]
+    bprep, bc = prepare_bridge!(executor, brdg, implementor, action, args...)
+    prep = finalize_preparation(executor, bprep, implementor, action, args...)
+    return PrepWithMeta(; node = nd, prep, bridge_index = bi, dist = executor.graph.dist[nd.index])
 end
 
-# `NotImplemented`, actually add a node to the graph:
-function _node(
-    ::NotImplemented, 
+function _add_node_and_prepare!(
     executor::BridgedWrapper, 
+    nd::Nothing, 
+    @nospecialize(node_key),
     @nospecialize(implementor),
-    @nospecialize(action)
+    @nospecialize(action),
+    @nospecialize(args...)
 )
-    @unpack bridges, graph, node_dict = executor
-    ## is node already in graph?
-    node_key = (implementor, action)
-    nd = get(node_dict, node_key, nothing)    
-    !isnothing(nd) && return nd
-    
-    #scr #TODO: re-enable, maybe optionally?
-    #src        problem: unsuccessful nodes get returned too
-    #src nd = _get_super(node_dict, node_key, nothing)
-    #src !isnothing(nd) && return nd
+    @unpack bridges, graph, node_dict, cache, cache_key = executor
 
     ## create new node
     nd = add_node!(graph)
     ## store in dict
     node_dict[node_key] = nd
 
-    ## check if it is supported by any bridges:
-    for (i, bridge) = enumerate(bridges)
-        _maybe_add_bridge!(
-            executor, nd, implementor, action, i, bridge
-        )
+    ckey = (nd.index, cache_key[])
+    if !haskey(cache, ckey)
+        cache[ckey] = Node[]
     end
-    return nd
-end
+    push!(cache[ckey], nd)
 
-#=
-function _get_super(
-    node_dict, 
-    @nospecialize(node_key), 
-    def_val::D
-) where D
-    nd = def_val
-    implementor, action = node_key
-    for ((_implementor, _action), _nd) in pairs(node_dict)
-        implementor != _implementor && continue
-        if _action_enabled_by_other(action, _action)
-            nd = _nd
-            break
+    ## check if it is supported by any bridges:
+    prep = UnuccessfulPrep(action)
+    best_bi = 0
+    for (bi, bridge) = enumerate(bridges)
+        bprep = _maybe_add_bridge!(
+            executor, cache, cache_key, nd, bi, bridge, implementor, action, args...
+        )
+        _dfs_dists!(graph)
+        _bi = executor.graph.best[nd.index]
+        if bi == _bi
+            prep = bprep
+            best_bi = bi
         end
     end
-    return nd::Union{Node, D}
-end
-=#
-
-# Like with nodes, bridges/edges are only added if they support a certain function call.
-function _maybe_add_bridge!(
-    executor, nd, 
-    @nospecialize(implementor), 
-    @nospecialize(action),
-    i, 
-    @nospecialize(bridge)
-)
-    return __maybe_add_bridge!(
-        is_implemented(bridge, implementor, action), 
-        executor, nd, implementor, action, i, bridge
+    prep = finalize_preparation(executor, prep, implementor, action, args...)
+    return PrepWithMeta(;
+        node = nd,
+        prep,
+        bridge_index = best_bi,
+        dist = executor.graph.dist[nd.index]
     )
 end
 
-# `NotImplemented`, do nothing:
 @nospecialize
-function __maybe_add_bridge!(
-    bridge_impls::NotImplemented, 
-    executor, nd, 
-    implementor,
-    action,
-    i, 
-    bridge
+function _maybe_add_bridge!(
+    executor, cache, cache_key, nd, bi, bridge, implementor, action, args...
 )
-    return executor
+    @show bridge, implementor, action, args
+    @show is_implemented(bridge, implementor, action, args...)
+    if is_implemented(bridge, implementor, action, args...) === NotImplemented()
+        return UnuccessfulPrep(action)
+    end
+    return _add_bridge!(
+        executor, cache, cache_key, nd, bi, bridge, implementor, action, args...
+    )
 end
-@specialize
 
 # `IsImplemented`, add hyper-edge to wrapped graph:
-function __maybe_add_bridge!(
-    bridge_impls::IsImplemented, 
-    executor, nd, 
-    @nospecialize(implementor), 
-    @nospecialize(action), 
-    i, 
-    @nospecialize(bridge)
+function _add_bridge!(
+    executor, cache, cache_key, nd, bi, bridge, implementor, action, args...
 )
-    e = _edge(executor, implementor, action, i, bridge)
+    e, bprep = _edge(executor, cache, cache_key, nd, bi, bridge, implementor, action, args...)
     add_edge!(executor.graph, nd, e)
-    return executor
+    return bprep
 end
 
 # Helper to also add successor nodes; 
 # this is where recursion becomes obvious:
 function _edge(
-    executor, 
-    @nospecialize(implementor),
-    @nospecialize(action),
-    i, 
-    @nospecialize(bridge)
+    executor, cache, cache_key, nd, bi, bridge,
+    implementor, action, args...
 )
+    cache_key[] = bi
+    bprep, bc = prepare_bridge!(executor, bridge, implementor, action, args...)
+
+    #=
     new_nodes = Node[
         node(executor, implementor, _action) 
             for _action = required_actions(
                 bridge, implementor, action)
     ]
     bc = bridging_cost(bridge, implementor, action)
-    edge = Edge(i, new_nodes, bc)
-    return edge
-end
-
-# ## Graph-Backed Preparation
-
-# For a function call, a node is added (lazily), the shortest path is calculated (lazily),
-# and a corresponding `AbstractPreparation` object is returned: 
-@nospecialize
-function prep(
-    executor::BridgedWrapper, implementor, action
-)
-    n = node(executor, implementor, action)
-    if iszero(n.index)
-        return SuccessfulPrep(action)
-    end
-    _bellman_ford!(executor.graph)
-    if isinf(executor.graph.dist[n.index])
-        return UnsuccessfulPrep(action)
-    end
-    return prep_node(executor, n, implementor, action)
+    =#
+    new_nodes = get(cache, (nd.index, bi), Node[])
+    edge = Edge(bi, new_nodes, bc)
+    @show edge
+    return edge, bprep
 end
 @specialize
-
-# `prep_node` is just a helper around `prep` for the best bridge (currently):
-function prep_node(
-    executor::BridgedWrapper, 
-    n::Node, 
-    @nospecialize(implementor),
-    @nospecialize(action)
-)
-    bi = executor.graph.best[n.index]
-    b = executor.bridges[bi]
-    p = prep(b, executor, implementor, action)
-    return _prep_node(p, executor, n, implementor, action)
-end
-# If preparation was successful, return `p`:
-@nospecialize
-function _prep_node(
-    p::AbstractPreparation, 
-    executor::BridgedWrapper, 
-    n::Node,
-    implementor, 
-    action
-)
-    return p
-end
-@specialize
-
+#=
 # Otherwise, invalidate bridge and try again:
 function _prep_node(
     @nospecialize(p), 
@@ -395,3 +348,4 @@ function _prep_node(
 end
 
 #include("fback_chain.jl")
+=#
