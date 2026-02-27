@@ -121,8 +121,6 @@ end
     graph :: Graph = Graph()
     node_dict :: IdDict{Tuple, Node} = IdDict{Tuple, Node}()
 
-    cache_key :: Base.RefValue{Int} = Ref(0)
-    cache :: Dict{Tuple{Int,Int}, Vector{Node}} = Dict{Tuple{Int,Int}, Vector{Node}}()
     #src #TODO store `implementor` as field?
     #src #TODO have a (type-instable) cache dict?
     #src       idea: have `required_actions` return data 
@@ -170,8 +168,6 @@ function reset!(executor::BridgedWrapper)
     empty!(executor.graph)
     empty!(executor.node_dict)
 
-    executor.cache_key[] = 0
-    empty!(executor.cache)
     return executor
 end
 
@@ -237,23 +233,27 @@ function _add_node_and_prepare!(
     @nospecialize(action),
     @nospecialize(args...)
 )
-    @unpack bridges, graph, node_dict, cache, cache_key = executor
+    @unpack bridges, graph, node_dict = executor
 
     ## create new node
     nd = add_node!(graph)
     ## store in dict
     node_dict[node_key] = nd
 
-    ckey = (nd.index, cache_key[])
-    if !haskey(cache, ckey)
-        cache[ckey] = Node[]
-    end
-    push!(cache[ckey], nd)
-
     ## check if it is supported by any bridges:
+
+    graph.marked[nd.index] = false
+    graph.visiting[nd.index] = true
+
     prep = UnuccessfulPrep(action)
-    best_bi = 0
+    bi_opt = 0
+    dist_opt = Inf
     for (bi, bridge) = enumerate(bridges)
+        prep = _maybe_use_bridge!(
+            executor, nd, bi, bridge, prep, implementor, action, args
+        )
+
+        #=
         bprep = _maybe_add_bridge!(
             executor, cache, cache_key, nd, bi, bridge, implementor, action, args...
         )
@@ -263,60 +263,64 @@ function _add_node_and_prepare!(
             prep = bprep
             best_bi = bi
         end
+        =#
     end
+    @show prep
+
+    graph.visiting[nd.index] = false
+    graph.marked[nd.index] = true
+   
     prep = finalize_preparation(executor, prep, implementor, action, args...)
     return PrepWithMeta(;
         node = nd,
         prep,
-        bridge_index = best_bi,
-        dist = executor.graph.dist[nd.index]
+        bridge_index = bi_opt,
+        dist = dist_opt
     )
 end
 
 @nospecialize
-function _maybe_add_bridge!(
-    executor, cache, cache_key, nd, bi, bridge, implementor, action, args...
+function _maybe_use_bridge!(
+    executor, nd, bi, bridge, prep, implementor, action, args...
 )
-    @show bridge, implementor, action, args
-    @show is_implemented(bridge, implementor, action, args...)
-    if is_implemented(bridge, implementor, action, args...) === NotImplemented()
-        return UnuccessfulPrep(action)
-    end
-    return _add_bridge!(
-        executor, cache, cache_key, nd, bi, bridge, implementor, action, args...
+    return __maybe_use_bridge!(
+        is_implemented(bridge, implementor, action, args...),
+        executor, nd, bi, bridge, prep, implementor, action, args
+
     )
 end
 
-# `IsImplemented`, add hyper-edge to wrapped graph:
-function _add_bridge!(
-    executor, cache, cache_key, nd, bi, bridge, implementor, action, args...
+function __maybe_use_bridge!(
+    ::NotImplemented,
+    executor, nd, bi, bridge, prep, implementor, action, args...
 )
-    e, bprep = _edge(executor, cache, cache_key, nd, bi, bridge, implementor, action, args...)
-    add_edge!(executor.graph, nd, e)
-    return bprep
+    return prep
 end
 
-# Helper to also add successor nodes; 
-# this is where recursion becomes obvious:
-function _edge(
-    executor, cache, cache_key, nd, bi, bridge,
-    implementor, action, args...
-)
-    cache_key[] = bi
+function __maybe_use_bridge!(
+    bridge_implements_action,
+    executor, nd, bi, bridge, prep, implementor, action, args...
+)    
+    edge = Edge(bi, Node[], Ref(Inf))
+    graph.predecessor[] = nd.index
     bprep, bc = prepare_bridge!(executor, bridge, implementor, action, args...)
+    if isinf(bc)
+        return prep
+    end
 
-    #=
-    new_nodes = Node[
-        node(executor, implementor, _action) 
-            for _action = required_actions(
-                bridge, implementor, action)
-    ]
-    bc = bridging_cost(bridge, implementor, action)
-    =#
-    new_nodes = get(cache, (nd.index, bi), Node[])
-    edge = Edge(bi, new_nodes, bc)
-    @show edge
-    return edge, bprep
+    dist = edge.cost_ref[] = bc
+
+    for tnode in edge.added_nodes
+        dist += _node_dist!(graph, tnode)
+        isinf(dist) && break
+    end
+
+    if dist < graph.dist[nd.index]
+        graph.dist[nd.index] = dist
+        graph.best[nd.index] = bi
+        return bprep
+    end
+    return prep 
 end
 @specialize
 #=

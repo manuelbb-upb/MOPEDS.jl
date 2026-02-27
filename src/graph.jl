@@ -32,7 +32,7 @@ end
 # The hyper-edge type also stores source information, but also indicates the 
 # successor nodes and a cost:
 """
-    Edge(bridge_index::Int, added_nodes::Vector{Node}, cost::Float64)
+    Edge(bridge_index::Int, added_nodes::Vector{Node}, cost_ref::Base.RefValue{Float64})
 
 Hyper-edge in bridging hypergraph."""
 struct Edge
@@ -41,7 +41,7 @@ struct Edge
     "Successor nodes this hyper-edge is pointing to."
     added_nodes :: Vector{Node}
     "Briding cost for shortest path calculation"
-    cost :: Float64
+    cost_ref :: Base.RefValue{Float64}
 end
 
 # The graph has only a few fields needed for shortest path computation.
@@ -53,8 +53,10 @@ end
     dist :: Vector{Float64} = []
     last_correct_ref :: Base.RefValue{Int} = Ref(0)
     best :: Vector{Int} = []
+    
     marked :: Vector{Bool} = []
-    edge_marks :: Vector{Vector{Bool}} = []
+    visiting :: Vector{Bool} = []
+    predecessor :: Base.RefValue{Int} = Ref(0)
 end
 
 # ## Construction Functions
@@ -66,12 +68,14 @@ function Base.empty!(graph::Graph)
     empty!(best)
     last_correct_ref[] = 0
     
-    @unpack marked, edge_marks = graph
+    @unpack marked, visiting, predecessor = graph
     empty!(marked)
-    empty!(edge_marks)
+    empty!(visiting)
+    predecessor[] = 0
 
     return graph
 end
+
 # Helper to add a new node and return it:
 function add_node!(graph)
     @unpack edges, dist, best = graph
@@ -79,20 +83,38 @@ function add_node!(graph)
     push!(best, 0)
     push!(dist, Inf)
 
-    @unpack marked, edge_marks = graph
+    @unpack marked, visiting, predecessor = graph
     push!(marked, false)
-    push!(edge_marks, Bool[])
+    push!(visiting, false)
 
-    return Node(length(dist))
+    n = Node(length(dist))
+
+    pind = predecessor[]
+    if pind > 0
+        push!(edges[pind].added_nodes, n.index)
+    end
+    return n
 end
 
 # Helper for pushing an `edge` starting at `node`: 
 function add_edge!(graph, node, edge)
     push!(graph.edges[node.index], edge)
 
+    #=
     graph.marked[node.index] = false
-    push!(graph.edge_marks[node.index], false)
+    graph.visiting[node.index] = false
+    =#
+
     return edge
+end
+
+function _node_dist!(graph, node)
+    ni = node.index
+    iszero(ni) && return 0.0
+    graph.marked[ni] && return graph.dist[ni]
+    graph.visiting[ni] && return Inf    # ignore cycles (also zero-weight cycles...)
+
+    error("this should not happen")
 end
 
 function _dfs_dists!(graph::Graph)
@@ -120,7 +142,7 @@ function _dfs_visit!(graph, ni)
     for (i, edge) in enumerate(graph.edges[ni])
         edge_marks[i] && continue
         edge_marks[i] = true
-        di = edge.cost
+        di = edge.cost_ref[]
         for m in edge.added_nodes
             di += _dfs_visit!(graph, m.index)
         end
@@ -187,7 +209,7 @@ function _updated_dist(
         if isinf(dist)
             continue
         end
-        dist += edge.cost
+        dist += edge.cost_ref[]
         if dist < current
             current = dist
             bridge_index = edge.bridge_index
