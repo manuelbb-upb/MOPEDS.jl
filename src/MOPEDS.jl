@@ -5,7 +5,7 @@ import LinearAlgebra as LA
 import ConcreteStructs: @concrete
 import UnPack: @unpack
 import BangBang: push!!, pushfirst!!, pop!!, popfirst!!
-import Accessors: @set
+import Accessors: @set, @reset
 
 import DifferentiationInterface as DI
 import DifferentiationInterface: AbstractADType
@@ -130,16 +130,16 @@ function Base.showerror(
     `Tuple{$(typeof(e.func)), $(args_Type_str)}`""")
 end
 
-### include("static_which.jl")
+include("static_which.jl")
 
 include("graph.jl")
 include("bridging_interface.jl")
 
-### include("problem_interface.jl")
-### include("problem_actions.jl")
-### include("lin_constraints.jl")
+include("problem_interface.jl")
+include("problem_actions.jl")
+include("lin_constraints.jl")
 #include("bridge_batch_from_unbatched.jl")
-### include("bridge_inplace_from_outofplace.jl")
+include("bridge_inplace_from_outofplace.jl")
 #include("bridge_diff_ad_backend.jl")
 
 #include("vector_functions.jl")

@@ -24,6 +24,21 @@ struct MaybeImplemented <: AbstractImplementedTrait end
 function is_implemented(
     implementor, action, args...
 ) 
+    if is_generally_implemented(implementor, action) === IsImplemented()
+        return IsImplemented()
+    end
+    return is_implemented_for_args(implementor, action, args...)
+end
+
+function is_generally_implemented(
+    implementor, action
+)
+    return MaybeImplemented()
+end
+
+function is_implemented_for_args(
+    implementor, action, args...
+)
     return NotImplemented()
 end
 @specialize
@@ -40,6 +55,13 @@ function is_implemented(
 )
     return NotImplemented()
 end
+
+const DEFAULT_BRIDGING_COST = 1.0
+function bridging_cost(
+    bridge::AbstractBridge, implementor, action, args...
+)
+    return DEFAULT_BRIDGING_COST
+end
 @specialize
 
 # ## Preparation and Computation
@@ -47,9 +69,16 @@ end
 abstract type AbstractBridgingExecutor end
 abstract type AbstractPreparation end
 
-@concrete struct UnuccessfulPrep <: AbstractPreparation
+abstract type AbstractPreparationSuccessTrait end
+struct PreparationSuccessful <: AbstractPreparationSuccessTrait end
+struct PreparationInsuccessful <: AbstractPreparationSuccessTrait end
+
+_preparation_success(::AbstractPreparation) = PreparationSuccessful()
+
+@concrete struct UnsuccessfulPrep <: AbstractPreparation
     action
 end
+_preparation_success(::UnsuccessfulPrep) = PreparationInsuccessful()
 
 @concrete struct PassthroughPrep <: AbstractPreparation
     action
@@ -64,11 +93,11 @@ function compute(
 end
 
 function compute(
-    prep::UnuccessfulPrep, 
+    prep::UnsuccessfulPrep, 
     implementor, args...
 )
-    @unpack action  = p
-    error("`UnuccessfulPrep` for action $(action) and implementor $(implementor).")
+    @unpack action = prep
+    error("`UnsuccessfulPrep` for action $(action) and implementor $(implementor).")
 end
 
 function compute(
@@ -90,7 +119,7 @@ function prepare!(
     if is_implemented(implementor, action, args...) === IsImplemented()
         return PassthroughPrep(action)
     end
-    return UnuccessfulPrep(action)
+    return UnsuccessfulPrep(action)
 end
 
 function prepare_bridge!(
@@ -100,7 +129,7 @@ function prepare_bridge!(
     action,
     args...
 )
-    return UnuccessfulPrep(action), Inf
+    return UnsuccessfulPrep(action)
 end
 
 function finalize_preparation(
@@ -133,6 +162,9 @@ Base.@kwdef @concrete struct PrepWithMeta <: AbstractPreparation
     prep <: AbstractPreparation
     bridge_index :: Int = 0
     dist :: Float64 = 0.0
+end
+function _preparation_success(prep::PrepWithMeta)
+    return _preparation_success(prep.prep)
 end
 
 @nospecialize
@@ -184,12 +216,12 @@ function prepare!(
             prep = PassthroughPrep(action)
         )
     end
-    return add_node_and_prepare!(executor, implementor, action, args...) :: PrepWithMeta
+    return check_node_and_prepare!(executor, implementor, action, args...)
 end
 @specialize
 
 # `NotImplemented`, actually add a node to the graph:
-function add_node_and_prepare!(
+function check_node_and_prepare!(
     executor::BridgedWrapper, 
     @nospecialize(implementor),
     @nospecialize(action),
@@ -199,12 +231,63 @@ function add_node_and_prepare!(
     ## is node already in graph?
     node_key = (implementor, action, typeof(args))
     nd = get(node_dict, node_key, nothing)
-    return _add_node_and_prepare!(
+    prep = _check_node_and_prepare!(
         executor, nd, node_key, implementor, action, args...
     )
+    return _test_final_prep(
+        _preparation_success(prep), prep, executor, implementor, action, args
+    )
+end
+function _test_final_prep(
+    _successful_prep_trait,
+    mprep::PrepWithMeta,
+    executor::BridgedWrapper, 
+    @nospecialize(implementor),
+    @nospecialize(action),
+    @nospecialize(args...)
+)
+    return mprep
+end
+function _test_final_prep(
+    ::PreparationInsuccessful,
+    mprep::PrepWithMeta,
+    executor::BridgedWrapper, 
+    @nospecialize(implementor),
+    @nospecialize(action),
+    @nospecialize(args...)
+)
+
+    ## NOTE: with Julia v1.11.4, the type annotations actually help with inference
+
+    nd = mprep.node :: Node
+    @unpack graph::Graph = executor
+    edges = graph.edges[nd.index] :: Vector{Edge}
+
+    if !isempty(edges)
+        old_best_edge :: Edge = popfirst!(edges)
+        old_best_edge.cum_sum_ref[] = NaN
+        push!(edges, old_best_edge)
+        graph.best[nd.index] = 0
+        graph.dist[nd.index] = NaN
+    end
+
+    if length(edges) > 2
+        @inbounds next_best_edge :: Edge = first(edges)
+        next_best_dist = next_best_edge.cum_cost_ref[]
+        if !isinf(next_best_dist) && !isnan(next_best_dist)
+            graph.dist[nd.index] = next_best_dist
+            graph.best[nd.index] = next_best_edge.bridge_index
+            return prepare!(executor, implementor, action, args...)
+        end
+    end
+
+    @reset mprep.bridge_index = graph.best[nd.index]
+    @reset mprep.dist = graph.dist[nd.index]
+
+    return mprep
 end
 
-function _add_node_and_prepare!(
+function _check_node_and_prepare!(
     executor::BridgedWrapper, 
     nd::Node, 
     @nospecialize(node_key),
@@ -213,19 +296,34 @@ function _add_node_and_prepare!(
     @nospecialize(args...)
 )
     if nd.index == 0
+        prep = executor.graph.best[]
         return PrepWithMeta(;
             node = nd,
             prep = PassthroughPrep(action)
         )
     end
     bi = executor.graph.best[nd.index]
+    dist = executor.graph.dist[nd.index]
+    if bi <= 0
+        return PrepWithMeta(;
+            node = nd,
+            prep = UnsuccessfulPrep(action),
+            bridge_index = bi,
+            dist
+        )
+    end
     brdg = executor.bridges[bi]
-    bprep, bc = prepare_bridge!(executor, brdg, implementor, action, args...)
+    bprep = prepare_bridge!(executor, brdg, implementor, action, args...)
     prep = finalize_preparation(executor, bprep, implementor, action, args...)
-    return PrepWithMeta(; node = nd, prep, bridge_index = bi, dist = executor.graph.dist[nd.index])
+    return PrepWithMeta(; 
+        node = nd, 
+        prep, 
+        bridge_index = bi, 
+        dist
+    )
 end
 
-function _add_node_and_prepare!(
+function _check_node_and_prepare!(
     executor::BridgedWrapper, 
     nd::Nothing, 
     @nospecialize(node_key),
@@ -233,6 +331,7 @@ function _add_node_and_prepare!(
     @nospecialize(action),
     @nospecialize(args...)
 )
+
     @unpack bridges, graph, node_dict = executor
 
     ## create new node
@@ -241,34 +340,39 @@ function _add_node_and_prepare!(
     node_dict[node_key] = nd
 
     ## check if it is supported by any bridges:
-
     graph.marked[nd.index] = false
     graph.visiting[nd.index] = true
 
-    prep = UnuccessfulPrep(action)
+    prep = UnsuccessfulPrep(action)
+
+    valid_bridge_indices = filter(
+        bi -> is_implemented(bridges[bi], implementor, action, args...) !== NotImplemented(),
+        eachindex(bridges)
+    )
+
+    costs = Float64[
+        bridging_cost(bridges[bi], implementor, action, args...)
+            for bi in valid_bridge_indices
+    ]
+
+    sorting_index = sortperm(costs)
+    costs = costs[sorting_index]
+    valid_bridge_indices = valid_bridge_indices[sorting_index]
+
     bi_opt = 0
     dist_opt = Inf
-    for (bi, bridge) = enumerate(bridges)
-        prep = _maybe_use_bridge!(
-            executor, nd, bi, bridge, prep, implementor, action, args
+    for bi in valid_bridge_indices
+        @inbounds bridge = bridges[bi]
+        @inbounds bc = costs[bi]
+        prep = _add_bridge_edge!(
+            executor, nd, bi, bc, bridge, prep, implementor, action, args...
         )
-
-        #=
-        bprep = _maybe_add_bridge!(
-            executor, cache, cache_key, nd, bi, bridge, implementor, action, args...
-        )
-        _dfs_dists!(graph)
-        _bi = executor.graph.best[nd.index]
-        if bi == _bi
-            prep = bprep
-            best_bi = bi
-        end
-        =#
     end
-    @show prep
-
     graph.visiting[nd.index] = false
     graph.marked[nd.index] = true
+
+    edges = graph.edges[nd.index]
+    sort!(edges; by = edge -> edge.cum_cost_ref[])
    
     prep = finalize_preparation(executor, prep, implementor, action, args...)
     return PrepWithMeta(;
@@ -280,40 +384,29 @@ function _add_node_and_prepare!(
 end
 
 @nospecialize
-function _maybe_use_bridge!(
-    executor, nd, bi, bridge, prep, implementor, action, args...
-)
-    return __maybe_use_bridge!(
-        is_implemented(bridge, implementor, action, args...),
-        executor, nd, bi, bridge, prep, implementor, action, args
-
-    )
-end
-
-function __maybe_use_bridge!(
-    ::NotImplemented,
-    executor, nd, bi, bridge, prep, implementor, action, args...
-)
-    return prep
-end
-
-function __maybe_use_bridge!(
-    bridge_implements_action,
-    executor, nd, bi, bridge, prep, implementor, action, args...
+function _add_bridge_edge!(
+    executor, nd, bi, bc, bridge, prep, implementor, action, args...
 )    
-    edge = Edge(bi, Node[], Ref(Inf))
+    isinf(bc) && return prep
+
+    @unpack graph = executor
+    edge = Edge(bi, Node[], bc, Ref(bc))
     graph.predecessor[] = nd.index
-    bprep, bc = prepare_bridge!(executor, bridge, implementor, action, args...)
-    if isinf(bc)
-        return prep
+    add_edge!(graph, nd, edge)
+    bprep = prepare_bridge!(executor, bridge, implementor, action, args...)
+    
+    dist = edge.cost
+
+    for new_node in edge.added_nodes
+        dist_new_node = _node_dist!(graph, new_node)
+        if isinf(dist_new_node)
+            dist = Inf
+            break
+        end
+        dist += dist_new_node
     end
 
-    dist = edge.cost_ref[] = bc
-
-    for tnode in edge.added_nodes
-        dist += _node_dist!(graph, tnode)
-        isinf(dist) && break
-    end
+    edge.cum_cost_ref[] = dist
 
     if dist < graph.dist[nd.index]
         graph.dist[nd.index] = dist

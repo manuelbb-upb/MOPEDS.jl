@@ -1,8 +1,21 @@
 struct inplace_from_outofplace_Bridge <: AbstractBridge end
 @concrete struct inplace_from_outofplace_Prep <: AbstractPreparation
     ip_action
-    inner_prep
+    oop_prep
 end
+
+@nospecialize
+function finalize_preparation(
+    executor::AbstractBridgingExecutor,
+    prep::inplace_from_outofplace_Prep,
+    implementor, action, args...
+)
+    return inplace_from_outofplace_Prep(
+        prep.ip_action,
+        finalize_preparation(executor, prep.oop_prep, implementor, action, args...)
+    )
+end
+@specialize
 
 const INPLACE_ACTION = AbstractProblemFuncAction{
     <:AbstractFunctionQualifier,
@@ -22,69 +35,53 @@ const INPLACE_ACTION = AbstractProblemFuncAction{
 }=#
 
 @nospecialize
-bridging_cost(
-    ::inplace_from_outofplace_Bridge,
-    ::AbstractProblem,
-    ::INPLACE_ACTION
-) = 0.1
-
 function is_implemented(
     ::inplace_from_outofplace_Bridge,
     ::AbstractProblem,
-    ::INPLACE_ACTION
+    ::INPLACE_ACTION,
+    args...
 )
     return IsImplemented()
 end
 
-function required_actions(
+function bridging_cost(
     ::inplace_from_outofplace_Bridge,
     ::AbstractProblem,
-    ip_action::INPLACE_ACTION
+    ::INPLACE_ACTION,
+    args...
 )
-    return (
-        _required_oop_action(ip_action),
-    )
+    return 1e-5 * DEFAULT_BRIDGING_COST
+end
+
+function prepare_bridge!(
+    executor::AbstractBridgingExecutor,
+    ::inplace_from_outofplace_Bridge,
+    mop::AbstractProblem,
+    action::INPLACE_ACTION,
+    #attr::AbstractFunctionQualifier, 
+    args...
+)
+    ip_spec = action.spec
+    oop_spec = (@set ip_spec.mutation = FuncOutOfPlace())
+    oop_action = ProblemFuncActionTypes(_attr(action), oop_spec)
+
+    ## the desired inplace action has mutable arguments 
+    ## and other non-mutable inputs; 
+    ## split, and only pass non-mutable inputs to out-of-place action:
+    lm = _lenval_mutArgs(ip_spec)
+    _args = Base.IteratorsMD.split(args, lm)
+    oop_prep = prepare!(executor, mop, oop_action, _args[2]...)
+    return inplace_from_outofplace_Prep(action, oop_prep)
 end
 @specialize
 
-function _required_oop_action(
-    ip_action :: AbstractProblemFuncAction{
-        attr_Type, spec_Type, outArgs_Type, mutArgs_Type, inArgs_Type}
-) where {attr_Type, spec_Type, outArgs_Type, mutArgs_Type, inArgs_Type}
-    attr = _attr(ip_action)
-    ip_spec = _spec(ip_action)
-    oop_spec = ProblemFunctionSpec(
-        FuncOutOfPlace(), _order(ip_spec), _batched(ip_spec), _covalence(ip_spec)
-    )
-    oop_outArgs_Type = if outArgs_Type !== Tuple{}
-        ## if in-place action returns something, the out-of-place action should too
-        Tuple{outArgs_Type.parameters..., mutArgs_Type.parameters...}
-    else
-        ## otherwise, out-of-place action should return what is mutated by inplace-action
-        mutArgs_Type
-    end
-    return ProblemFuncActionTypes(attr, oop_spec;
-        inArgs_Type, mutArgs_Type = Tuple{}, outArgs_Type = oop_outArgs_Type
-    )
-end
-
-function prep(
-    ::inplace_from_outofplace_Bridge,
-    executor::AbstractBridgingExecutor,
-    mop::AbstractProblem,
-    ip_action::INPLACE_ACTION
-)
-    oop_action = _required_oop_action(ip_action)
-    inner_prep = prep(executor, mop, oop_action)
-    return inplace_from_outofplace_Prep(ip_action, inner_prep)
-end
-
-function compute!(
+function compute(
     p::inplace_from_outofplace_Prep,
     mop::AbstractProblem,
+    #attr::AbstractFunctionQualifier,
     args...
 )
-    @unpack ip_action, inner_prep = p
+    @unpack ip_action, oop_prep = p
    
     ni = _num_inArgs(ip_action)
     nm = _num_mutArgs(ip_action)
@@ -93,14 +90,17 @@ function compute!(
 
     lm = _lenval_mutArgs(ip_action)
     args_m, args_i = Base.IteratorsMD.split(args, lm)
-    res = compute!(inner_prep, mop, args_i...)
+    res = compute(oop_prep, mop, args_i...)
     
     lo = _lenval_outArgs(ip_action)
 
     if lo === Val(0)
+        ## in operator has no return value
         if lm === Val(1)
+            ## only one mutable argument, copy oop result
             copyto!(only(args_m), res)
         else
+            ## copy all oop result values into mutable arguments
             for i = 1 : nm
                 copyto!(args_m[i], res[i])
             end

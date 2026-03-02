@@ -32,7 +32,12 @@ end
 # The hyper-edge type also stores source information, but also indicates the 
 # successor nodes and a cost:
 """
-    Edge(bridge_index::Int, added_nodes::Vector{Node}, cost_ref::Base.RefValue{Float64})
+    Edge(
+        bridge_index::Int, 
+        added_nodes::Vector{Node}, 
+        cost::Float64
+        cum_cost_ref::Base.RefValue{Float64}
+    )
 
 Hyper-edge in bridging hypergraph."""
 struct Edge
@@ -41,7 +46,8 @@ struct Edge
     "Successor nodes this hyper-edge is pointing to."
     added_nodes :: Vector{Node}
     "Briding cost for shortest path calculation"
-    cost_ref :: Base.RefValue{Float64}
+    cost :: Float64
+    cum_cost_ref :: Base.RefValue{Float64}
 end
 
 # The graph has only a few fields needed for shortest path computation.
@@ -91,7 +97,7 @@ function add_node!(graph)
 
     pind = predecessor[]
     if pind > 0
-        push!(edges[pind].added_nodes, n.index)
+        push!(last(edges[pind]).added_nodes, n)
     end
     return n
 end
@@ -142,7 +148,7 @@ function _dfs_visit!(graph, ni)
     for (i, edge) in enumerate(graph.edges[ni])
         edge_marks[i] && continue
         edge_marks[i] = true
-        di = edge.cost_ref[]
+        di = edge.cost
         for m in edge.added_nodes
             di += _dfs_visit!(graph, m.index)
         end
@@ -209,7 +215,7 @@ function _updated_dist(
         if isinf(dist)
             continue
         end
-        dist += edge.cost_ref[]
+        dist += edge.cost
         if dist < current
             current = dist
             bridge_index = edge.bridge_index

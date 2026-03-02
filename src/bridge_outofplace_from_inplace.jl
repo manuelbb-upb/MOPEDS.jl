@@ -2,7 +2,7 @@ import BangBang: push!!
 struct outofplace_from_inplace_Bridge <: AbstractBridge end
 @concrete struct outofplace_from_inplace_Prep <: AbstractPreparation
     oop_action
-    inner_prep
+    ip_prep
 end
 
 const OUTOFPLACE_ACTION = AbstractProblemFuncAction{
@@ -17,15 +17,6 @@ const OUTOFPLACE_ACTION = AbstractProblemFuncAction{
 }
 
 @nospecialize
-function bridging_cost(
-    ::outofplace_from_inplace_Bridge,
-    ::AbstractProblem,
-    ::OUTOFPLACE_ACTION
-)
-    #src #TODO: make depend on float type and dimensions?
-    return 1.0
-end
-
 function is_implemented(
     ::outofplace_from_inplace_Bridge,
     ::AbstractProblem,

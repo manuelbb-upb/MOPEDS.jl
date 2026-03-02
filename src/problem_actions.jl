@@ -337,21 +337,15 @@ function _sub_args_Type_or_generic(
 end
 @specialize
 
-
 @nospecialize
-function is_implemented(
+function is_implemented_for_args(
     mop::AbstractProblem,
-    action::AbstractProblemFuncAction
+    action::AbstractProblemFuncAction,
+    args...
 )
     func = _func(action)
-    args_Type = _call_args_Type(action)
-    return is_supported(mop, func, args_Type)
-end
-function is_supported(
-    mop::AbstractProblem,
-    func, 
-    args_Type :: Type{<:Tuple}
-)
+    #args_Type = _call_args_Type(action)
+    args_Type = typeof(args)
     return _exists_problem_method(func, mop, args_Type)
 end
 
@@ -392,8 +386,8 @@ function __eval_problem_action(
 end
 
 function perform_action(
-    action::AbstractProblemAction,
     mop::AbstractProblem,
+    action::AbstractProblemAction,
     args...
 )
     return action(mop, args...)
