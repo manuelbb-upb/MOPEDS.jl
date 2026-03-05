@@ -41,6 +41,9 @@ const FRefOrVec = Union{FRef, FVec}
 const FVecOrMat = Union{FVec, FMat}
 const FMatOrTensor = Union{FMat, FTensor}
 
+_ensure_tuple(t::Tuple) = t
+_ensure_tuple(x) = (x,)
+
 function _select_lastdim(arr::AbstractArray{<:Any, N}, i) where N
     return selectdim(arr, N, i)
 end
@@ -175,9 +178,11 @@ include("static_which.jl")
 include("problem_interface.jl")
 include("problem_actions.jl")
 #include("lin_constraints.jl")
+include("ProblemFuncBridges/utils.jl")
 include("ProblemFuncBridges/bridge_inplace_from_outofplace.jl")
 include("ProblemFuncBridges/bridge_outofplace_from_inplace.jl")
-include("ProblemFuncBridges/bridge_batch_from_unbatched.jl")
+include("ProblemFuncBridges/bridge_batched_from_unbatched.jl")
+include("ProblemFuncBridges/bridge_unbatched_from_batched.jl")
 #include("bridge_diff_ad_backend.jl")
 
 #=

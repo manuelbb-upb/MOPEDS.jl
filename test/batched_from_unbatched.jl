@@ -37,7 +37,7 @@ for fn in impl_names
     @test M.is_implemented(mop, act) == M.NotImplemented()
 end
 
-test_bridge = M.batch_from_unbatched_Bridge()
+test_bridge = M.batched_from_unbatched_Bridge()
 executor = M.BridgedWrapper(;
     bridges = (
         test_bridge,
@@ -62,20 +62,22 @@ for fn_unbat in impl_names
     fn_bat = M._fsymb(spec_bat)
     Mfunc_bat = M._func(spec_bat)
     Tfunc_bat = getfield(TP, fn_bat)
-
-    ξ = if M._batched(spec_bat) === M.FuncUnbatched()
-        x
+ 
+    args_i = if M._covalence(spec_unbat) === M.FuncScalar()
+        (x, i)
     else
-        xs
+        (x,)
     end
+    args_m = M._ip_alloc(act_unbat, mop, args_i...)
+    @test M.is_implemented(mop, act_unbat, args_m..., args_i...) === M.IsImplemented()
+    
     args_i = if M._covalence(spec_bat) === M.FuncScalar()
-        (ξ, i)
+        (xs, i)
     else
-        (ξ,)
+        (xs,)
     end
     args_m = M._ip_alloc(act_bat, mop, args_i...)
     @test M.is_implemented(mop, act_bat, args_m..., args_i) === M.NotImplemented()
-    @test M.is_implemented(mop, act_unbat, args_i...) === M.IsImplemented()
   
     prep = M.prepare!(executor, mop, act_bat, args_m..., args_i...)
     res = M.compute(prep, mop, args_m..., args_i...)

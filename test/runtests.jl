@@ -7,6 +7,9 @@ using SafeTestsets
 @safetestset "batched from unbatched" begin 
     include("batched_from_unbatched.jl") 
 end
+@safetestset "unbatched from batched" begin 
+    include("unbatched_from_batched.jl") 
+end
 @safetestset "inplace from outofplace" begin 
     include("inplace_from_outofplace.jl") 
 end

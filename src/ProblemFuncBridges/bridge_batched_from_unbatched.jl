@@ -1,5 +1,5 @@
-struct batch_from_unbatched_Bridge <: AbstractBridge end
-@concrete struct batch_from_unbatched_Prep <: AbstractPreparation
+struct batched_from_unbatched_Bridge <: AbstractBridge end
+@concrete struct batched_from_unbatched_Prep <: AbstractPreparation
     baction
     uaction
     u_prep
@@ -8,10 +8,10 @@ end
 @nospecialize
 function finalize_preparation(
     executor::AbstractBridgingExecutor,
-    prep::batch_from_unbatched_Prep,
+    prep::batched_from_unbatched_Prep,
     implementor, action, args...
 )
-    return batch_from_unbatched_Prep(
+    return batched_from_unbatched_Prep(
         prep.baction,
         prep.uaction,
         finalize_preparation(executor, prep.u_prep, implementor, action, args...)
@@ -21,7 +21,7 @@ end
 
 @nospecialize
 function is_implemented(
-    ::batch_from_unbatched_Bridge,
+    ::batched_from_unbatched_Bridge,
     ::AbstractProblem,
     ::BATCHED_ACTION,
     args...
@@ -30,7 +30,7 @@ function is_implemented(
 end
 
 function bridging_cost(
-    bridge::batch_from_unbatched_Bridge,
+    bridge::batched_from_unbatched_Bridge,
     mop::AbstractProblem,
     baction::BATCHED_ACTION,
     args...
@@ -39,7 +39,7 @@ function bridging_cost(
 end
 
 function _bridging_cost(
-    ::batch_from_unbatched_Bridge,
+    ::batched_from_unbatched_Bridge,
     mop, baction, bargs...
 )
 
@@ -61,49 +61,31 @@ function _batched_action_to_unbatched_action(
     baction
 )
     bspec = _spec(baction)
-    if bspec === ProblemFunctionSpec(
-        FuncInPlace(), FuncPrimals(), FuncBatched(), FuncScalar()
-    )
-        uspec = ProblemFunctionSpec(
-            FuncOutOfPlace(), FuncPrimals(), FuncUnbatched(), FuncScalar()
-        )
-    else
-        uspec = @set (bspec.batched = FuncUnbatched())
-    end
+    uspec = @set (bspec.batched = FuncUnbatched())
+    
     return _action(uspec; attr = _attr(baction))
 end
-
 @specialize
 
 
 function prepare_bridge!(
     executor::AbstractBridgingExecutor,
-    ::batch_from_unbatched_Bridge,
+    ::batched_from_unbatched_Bridge,
     mop::AbstractProblem,
     baction::BATCHED_ACTION,
     args...
 )
     uaction = _batched_action_to_unbatched_action(baction)
-    if _mutation(baction) === FuncOutOfPlace()
-        args_m = ()
-        args_i = args
-    else
-        lm = _lenval_mutArgs(baction)
-        ## batched: primal_and_gradient_batch!(..., y, dy, xs, i)
-        ## unbatched: y = primal_and_gradient!(..., dy, xs, i)
-        _args_m, args_i = Base.IteratorsMD.split(args, lm)
-        lo = _lenval_outArgs(uaction)
-        args_o, args_m = Base.IteratorsMD.split(_args_m, lo)
-    end
+    args_o, args_m, args_i = _preprocess_args_batched_from_unbatched(baction, uaction, mop, args...)
     xs, i... = args_i
     x = _select_lastdim(xs, 1)
     args_m = _select_lastdim.(args_m, 1)
     u_prep = prepare!(executor, mop, uaction, args_m..., x, i...)
-    return batch_from_unbatched_Prep(baction, uaction, u_prep)
+    return batched_from_unbatched_Prep(baction, uaction, u_prep)
 end
 
 function compute(
-    p::batch_from_unbatched_Prep,
+    p::batched_from_unbatched_Prep,
     mop::AbstractProblem,
     args...
 )
@@ -118,6 +100,7 @@ function _batched_from_unbatched_compute(
     x1 = _select_lastdim(xs, 1)
     res1 = compute(u_prep, mop, x1, i...)
     init = tupstack(res1)
+    ## TODO is this fast? pre-allocate results?
     return mapreduce(
         x -> compute(u_prep, mop, x, i...),
         tupstack,
@@ -130,12 +113,7 @@ function _batched_from_unbatched_compute(
     ::FuncInPlace, p, mop, args...
 )
     @unpack baction, uaction, u_prep = p
-    lm = _lenval_mutArgs(baction)
-    ## batched: primal_and_gradient_batch!(..., y, dy, xs, i)
-    ## unbatched: y = primal_and_gradient!(..., dy, xs, i)
-    _args_m, args_i = Base.IteratorsMD.split(args, lm)
-    lo = _lenval_outArgs(uaction)
-    args_o, args_m = Base.IteratorsMD.split(_args_m, lo)
+    args_o, args_m, args_i = _preprocess_args_batched_from_unbatched(baction, uaction, mop, args...)
     
     xs, i... = args_i
     for (k, x) = enumerate(eachcol(xs))
@@ -148,8 +126,10 @@ function _batched_from_unbatched_compute(
         end
     end
 
+    
     lo = _lenval_outArgs(baction)
-    ret, _ = Base.IteratorsMD.split(_args_m, lo)
+    #src ret, _ = Base.IteratorsMD.split(_args_m, lo)
+    ret, _ = Base.IteratorsMD.split(args_o, lo)
 
     if ret isa Tuple{}
         return nothing
@@ -158,4 +138,22 @@ function _batched_from_unbatched_compute(
         return only(ret)
     end
     return ret
+end
+
+function _preprocess_args_batched_from_unbatched(
+    baction, uaction, mop, args...
+)
+    if _mutation(baction) === FuncOutOfPlace()
+        args_o = args_m = ()
+        args_i = args
+    else
+        lm = _lenval_mutArgs(baction)
+        ## the unbatched action will always have more output arguments:
+        ## batched: primal_and_gradient_batch!(..., ys, dys, xs, i)
+        ## unbatched: y = primal_and_gradient!(..., dy, x, i)
+        _args_m, args_i = Base.IteratorsMD.split(args, lm)
+        lo = _lenval_outArgs(uaction)
+        args_o, args_m = Base.IteratorsMD.split(_args_m, lo)
+    end
+    return args_o, args_m, args_i
 end

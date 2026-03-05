@@ -87,3 +87,12 @@ for fn_oop in impl_names
     @test res == cmp
     @test args_m == _args_m
 end
+
+#=
+dy = similar(x)
+act_pg! = M._action(M.primal_and_gradient!; attr)
+prep_pg! = M.prepare!(executor, mop, act_pg!, dy, x, 1)
+@code_warntype M.compute(prep_pg!, mop, dy, x, 1)
+@btime M.compute($prep_pg!, $mop, $dy, $x, 1)
+@btime TP.primal_and_gradient($(pfunc.func), $x, 1)
+=#

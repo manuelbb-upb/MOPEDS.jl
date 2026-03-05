@@ -1,6 +1,7 @@
 struct inplace_from_outofplace_Bridge <: AbstractBridge end
 @concrete struct inplace_from_outofplace_Prep <: AbstractPreparation
     ip_action
+    oop_action
     oop_prep
 end
 
@@ -12,6 +13,7 @@ function finalize_preparation(
 )
     return inplace_from_outofplace_Prep(
         prep.ip_action,
+        prep.oop_action,
         finalize_preparation(executor, prep.oop_prep, implementor, action, args...)
     )
 end
@@ -62,12 +64,10 @@ function prepare_bridge!(
     ## create corresponding out-of-place action by toggling trait in in-place spec
     oop_action = _ip_action_to_oop_action(ip_action)
 
-    ## the desired inplace action has mutable arguments and other non-mutable inputs; 
-    ## split to only pass non-mutable inputs towards out-of-place action:
-    lm = _lenval_mutArgs(ip_action)
-    _args = Base.IteratorsMD.split(args, lm)
-    oop_prep = prepare!(executor, mop, oop_action, _args[2]...)
-    return inplace_from_outofplace_Prep(ip_action, oop_prep)
+    ## extract only input arguments and prepare out-of-place action
+    args_m, args_i = _preprocess_args_inplace_from_outofplace(ip_action, oop_action, mop, args...)
+    oop_prep = prepare!(executor, mop, oop_action, args_i...)
+    return inplace_from_outofplace_Prep(ip_action, oop_action, oop_prep)
 end
 
 function compute(
@@ -75,7 +75,7 @@ function compute(
     mop::AbstractProblem,
     args...
 )
-    @unpack ip_action, oop_prep = p
+    @unpack ip_action, oop_action, oop_prep = p
 
     #src ## check input length
     #src ni = _num_inArgs(ip_action)
@@ -83,13 +83,22 @@ function compute(
     #src @assert length(args) == nm + ni "Argument length ($(length(args))) mismatch. Besides `mop`, there should be $(nm) mutable and $(ni) other input arguments."
 
     ## split of immutable input args and compute out-of-place values from `oop_prep`
-    lm = _lenval_mutArgs(ip_action)
-    args_m, args_i = Base.IteratorsMD.split(args, lm)
+    args_m, args_i = _preprocess_args_inplace_from_outofplace(ip_action, oop_action, mop, args...)
     res = compute(oop_prep, mop, args_i...)
     
     lo = _lenval_outArgs(ip_action)
 
     return _make_inplace_from_outofplace_results(lo, args_m, res)
+end
+
+function _preprocess_args_inplace_from_outofplace(
+    ip_action, oop_action, mop, args...
+)
+    ## the desired inplace action has mutable arguments and other non-mutable inputs; 
+    ## split to only pass non-mutable inputs towards out-of-place action:
+    lm = _lenval_mutArgs(ip_action)
+    args_m, args_i = Base.IteratorsMD.split(args, lm)
+    return args_m, args_i
 end
 
 function _make_inplace_from_outofplace_results(
