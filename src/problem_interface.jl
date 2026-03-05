@@ -12,138 +12,6 @@ Supertype for multi-objective problems
 ```"""
 abstract type AbstractProblem end
 
-#=
-abstract type AbstractProblemAction{func_Type, args_Type} end
-
-@nospecialize
-function _firstArg_Type(
-    action::AbstractProblemAction{func_Type, args_Type}
-) where {
-    func_Type, args_Type <: Tuple
-}
-    return first(args_Type.parameters)
-end
-
-function (action::AbstractProblemAction)(mop, args...)
-    return _eval_problem_action(action, mop, args)
-end
-
-function _eval_problem_action(
-    action::AbstractProblemAction{func_Type, args_Type},
-    mop,
-    args::aT
-) where {
-    func_Type,
-    args_Type,
-    aT <: args_Type
-}
-    @unpack func = action
-    return func(mop, args...)
-end
-
-function _eval_problem_action(
-    action::AbstractProblemAction,
-    mop,
-    args
-)
-    error("argument types don't match action definition.")
-end
-
-function _action_enabled_by_other(
-    ::AbstractProblemAction{func_Type, aT},
-    ::AbstractProblemAction{func_Type, _aT}
-) where {func_Type, _aT, aT<:_aT}
-    return true
-end
-@specialize
-
-struct ProblemActionTypes{
-    func_Type, args_Type
-} <: AbstractProblemAction{func_Type, args_Type}
-    func :: func_Type
-end
-
-struct ProblemActionArgs{
-    func_Type, args_Type
-} <: AbstractProblemAction{func_Type, args_Type}
-    func :: func_Type
-    args :: args_Type
-end
-
-function ProblemActionTypes(
-    func::func_Type, args...
-) where func_Type
-    return ProblemActionTypes(func, typeof(args))
-end
-
-function ProblemActionTypes(
-    func::func_Type, args_Type::Type{<:Tuple}
-) where func_Type
-    return ProblemActionTypes{func_Type, args_Type}(func)
-end
-
-function _args_Type(
-    ::AbstractProblemAction{func_Type, args_Type}
-) where {func_Type, args_Type}
-    return args_Type
-end
-
-@nospecialize
-function is_implemented(
-    mop::AbstractProblem,
-    action::AbstractProblemAction{func_Type, args_Type}
-) where {func_Type, args_Type}
-    @unpack func = action
-    return is_supported(mop, func, args_Type)
-end
-
-#=
-function is_supported(
-    mop::AbstractProblem,
-    func,
-    args_Types::Type...
-)
-    return is_supported(mop, func, Tuple{args_Types...})
-end
-=#
-function is_supported(
-    mop::AbstractProblem,
-    func, 
-    args_Type :: Type{<:Tuple}
-)
-    return _exists_problem_method(func, mop, args_Type)
-end
-
-function is_implemented(
-    bridge::AbstractBridge, 
-    mop::AbstractProblem,
-    action::AbstractProblemAction{func_Type, args_Type}
-) where {func_Type, args_Type}
-    @unpack func = action
-    return bridge_supports(bridge, mop, func, args_Type)
-end
-function bridge_supports(
-    bridge::AbstractBridge,
-    mop::AbstractProblem,
-    func, 
-    args_Type
-)
-    return NotImplemented()
-end
-
-function perform_action(
-    action::AbstractProblemAction{func_Type, args_Type},
-    mop::AbstractProblem,
-    args...
-) where {func_Type, args_Type}
-    #src @unpack func = action
-    #src aT = Tuple{typeof(mop), args_Type.parameters...}
-    #src #aT = Tuple{typeof(mop), typeof.(args)...}
-    #src Base.invoke(func, aT, mop, args...)
-    return action(mop, args...)
-end
-@specialize
-=#
 # The problem should indicate what precision is required:
 float_type(mop::AbstractProblem) = Float64
 
@@ -152,7 +20,8 @@ float_type(mop::AbstractProblem) = Float64
 # To this end, we have several attribute types:
 abstract type AbstractAttribute end
 # Helper to get an (zero-argument) attribute from its type:
-_attr_from_type(T:: Type{<:AbstractAttribute}) = T()
+_attr(T::Type{<:AbstractAttribute}) = T()
+_attr(attr::AbstractAttribute) = attr
 
 # Some arguments have dimension information associated:
 abstract type AbstractDimAttribute <: AbstractAttribute end
@@ -172,92 +41,6 @@ struct NonlinIneqConstraints <: AbstractFunctionQualifier end
 
 # **Mandatory**: Specialize `dim` for `Variables()` and other attributes as needed.
 dim(mop::AbstractProblem, ::AbstractDimAttribute) = 0
-
-# With `float_type` and `dim` it is possible to allocate arrays.
-# Value vector:
-function alloc_primals(
-    mop::AbstractProblem, attr::AbstractDimAttribute; 
-    F::DataType=float_type(mop)
-)
-    return _undef_array(F, dim(mop, attr))
-end
-
-function alloc_primals_batch(
-    mop::AbstractProblem, attr::AbstractDimAttribute, num::Integer;
-    F::DataType=float_type(mop)
-)
-    return _undef_array(F, dim(mop, attr), num)
-end
-
-#=
-# Single output value reference:
-function alloc_primal(mop::AbstractProblem, attr::AbstractDimAttribute, i::Integer)
-    F = float_type(mop)
-    return Ref(convert(F, NaN))
-end
-=#
-
-function alloc_primal_batch(
-    mop::AbstractProblem, attr::AbstractDimAttribute, i::Integer, num::Integer;
-    F::DataType=float_type(mop)
-)
-    return _undef_array(F, num)
-end
-
-# Jacobian:
-function alloc_jacobian(
-    mop::AbstractProblem, attr::AbstractFunctionQualifier;
-    F::DataType=float_type(mop)
-)
-    n_in = dim(mop, Variables())
-    n_out = dim(mop, attr)
-    return _undef_array(F, n_out, n_in)
-end
-
-function alloc_jacobian_batch(
-    mop::AbstractProblem, attr::AbstractFunctionQualifier, num::Integer;
-    F::DataType=float_type(mop)
-)
-    n_in = dim(mop, Variables())
-    n_out = dim(mop, attr)
-    return _undef_array(F, n_out, n_in, num)
-end
-
-# Single output gradient:
-function alloc_gradient(
-    mop::AbstractProblem, attr::AbstractFunctionQualifier, i::Integer;
-    F::DataType=float_type(mop)
-)
-    n_in = dim(mop, Variables())
-    return _undef_array(F, n_in)
-end
-
-function alloc_gradient_batch(
-    mop::AbstractProblem, attr::AbstractFunctionQualifier, i::Integer, num::Integer;
-    F::DataType=float_type(mop)
-)
-    n_in = dim(mop, Variables())
-    return _undef_array(F, n_in, num)
-end
-
-# Hessians as tensor:
-function alloc_hessians(
-    mop::AbstractProblem, attr::AbstractFunctionQualifier;
-    F::DataType=float_type(mop)
-)
-    n_in = dim(mop, Variables())
-    n_out = dim(mop, attr)
-    return _undef_array(F, n_in, n_in, n_out)
-end
-
-# Single output Hessian:
-function alloc_hessian(
-    mop::AbstractProblem, attr::AbstractFunctionQualifier, i::Integer;
-    F::DataType=float_type(mop)
-)
-    n_in = dim(mop, Variables())
-    return _undef_array(F, n_in, n_in)
-end
 
 # ## Variable Bounds
 
@@ -323,37 +106,24 @@ function _constraint_matrices(attr_dim_val, mop::AbstractProblem, attr::LinConst
 end
 @specialize
 
-#=
-@nospecialize
-function is_supported(
-    mop :: AbstractProblem, 
-    ::typeof(constraint_matrices),
-    args_Type::Type{<:Tuple{attr_Type}}
-) where {attr_Type <: LinConstraints}
-    attr = _attr_from_type(attr_Type)
-    return _is_supported_constraint_matrices(
-        Val(dim(mop, attr)), mop, args_Type)
-end
-function _is_supported_constraint_matrices(
-    ::Val{0}, mop, args_Type
-)
-    return IsImplemented()
-end
-function _is_supported_constraint_matrices(
-    attr_dim_val, mop, args_Type
-)
-    return _exists_problem_method(
-        constraint_matrices, mop, args_Type)
-end
-@specialize
-=#
-
 # ## Evaluation
 # If there are evaluators (as indicated by `dim`), implement `calc`.\
 # For linear inequality constraints ``A x ≤ b``, this should return the residual ``A - b``.\
 # For linear equality constraints ``E x = c``, this should return the residual ``E - c``.\
 # Nonlinear constraints take the form ``g(x) ≤ 0`` or ``h(x) = 0``.\
 # There are some bridges for 0-dim evaluators and to translate between matrices and vectors.
+
+#=
+!!! note
+    Bridging with `ProblemActions` tries to guess if a specialized method exists for
+    subtypes of `AbstractProblem`.
+    For this to work, a specialized method must also at least be as specific in the 
+    other argument types as the defaults below (in order to avoid ambiguities).
+    This make meta-programming a bit hard.  
+    The automatic method detection can be skipped by overriding `is_generally_implemented`
+    or `is_implemented_for_args`.
+    Then, `_fallback` can be specialized without caring too much for the other argument types.
+=#
 
 # ### Out-Of-Place
 """
@@ -363,8 +133,9 @@ Return vector of values for argument `x`."""
 function primals(
     mop::AbstractProblem, attr::AbstractFunctionQualifier, x::RVec
 )
-    return missing::RVec
+    return _fallback(primals, mop, attr, x)
 end
+_fallback(::typeof(primals), mop, attr, args...) = missing::RVec
 
 """
     $(TYPEDSIGNATURES)
@@ -373,8 +144,9 @@ Return scalar value for output `i` and argument `x`."""
 function primal(
     mop::AbstractProblem, attr::AbstractFunctionQualifier, x::RVec, i::Integer
 )
-    return missing::Real
+    return _fallback(primal, mop, attr, x, i)
 end
+_fallback(::typeof(primal), mop, attr, args...) = missing::Real
 
 """
     $(TYPEDSIGNATURES)
@@ -383,8 +155,9 @@ Return matrix, each column has values for corresponding column in `xs`."""
 function primals_batch(
     mop::AbstractProblem, attr::AbstractFunctionQualifier, xs::RMat
 )
-    return missing::RMat
+    return _fallback(primals_batch, mop, attr, xs)
 end
+_fallback(::typeof(primals_batch), mop, attr, args...) = missing::RMat
 
 """
     $(TYPEDSIGNATURES)
@@ -393,8 +166,9 @@ Return vector, each entry has a value for output `i` and the corresponding colum
 function primal_batch(
     mop::AbstractProblem, attr::AbstractFunctionQualifier, xs::RMat, i::Integer
 )
-    return missing::RVec
+    return _fallback(primal_batch, mop, attr, xs, i)
 end
+_fallback(::typeof(primal_batch), mop, attr, args...) = missing::RVec
 
 # ### In-Place
 """
@@ -404,20 +178,20 @@ Modify `y` to hold values for argument `x`."""
 function primals!(
     mop::AbstractProblem, attr::AbstractFunctionQualifier, y::RVec, x::RVec
 )
-    return missing::Nothing
+    return _fallback(primals!, mop, attr, y, x)
 end
+return _fallback(::typeof(primals!), mop, attr, args...) = missing::Nothing
 
-#=
+
 """
     $(TYPEDSIGNATURES)
 
-Modify `yi` value for output `i` and argument `x`."""
+Return scalar value for output `i` and argument `x`."""
 function primal!(
-    mop::AbstractProblem, attr::AbstractFunctionQualifier, yi::RRef, x::RVec, i::Integer
+    mop::AbstractProblem, attr::AbstractFunctionQualifier, x::RVec, i::Integer
 )
-    error_not_implemented(`calc!`, mop, attr, yi, x, i)
+    return _fallback(primal, mop, attr, x, i)
 end
-=#
 
 """
     $(TYPEDSIGNATURES)
@@ -426,8 +200,9 @@ Modify `ys` such that each column has values for corresponding column in `xs`.""
 function primals_batch!(
     mop::AbstractProblem, attr::AbstractFunctionQualifier, ys::RMat, xs::RMat
 )
-    return missing::Nothing
+    return _fallback(primals_batch!, mop, attr, ys, xs)
 end
+_fallback(::typeof(primals_batch!), mop, attr, args...) = missing::Nothing
 
 """
     $(TYPEDSIGNATURES)
@@ -437,8 +212,9 @@ corresponding column in `xs`."""
 function primal_batch!(
     mop::AbstractProblem, attr::AbstractFunctionQualifier, yis::RVec, x::RMat, i::Integer
 )
-    return missing::Nothing
+    return _fallback(primal_batch!, mop, attr, yis, x, i)
 end
+_fallback(::typeof(primal_batch!), mop, attr, args...) = missing::Nothing
 
 # ## Differentiation (Array-Based)
 # ### Out-Of-Place
@@ -449,8 +225,9 @@ Return Jacobian matrix for argument `x`."""
 function jacobian(
     mop::AbstractProblem, attr::AbstractFunctionQualifier, x::RVec
 )
-    return missing::RMat
+    return _fallback(jacobian, mop, attr, x)
 end
+_fallback(::typeof(jacobian), mop, attr, args...) = missing::RMat
 
 """
     $(TYPEDSIGNATURES)
@@ -459,8 +236,9 @@ Return gradient vector for output `i` and argument `x`."""
 function gradient(
     mop::AbstractProblem, attr::AbstractFunctionQualifier, x::RVec, i::Integer
 )
-    return missing::RVec
+    return _fallback(gradient, mop, attr, x, i)
 end
+_fallback(::typeof(gradient), mop, attr, args...) = missing::RVec
 
 """
     $(TYPEDSIGNATURES)
@@ -470,8 +248,9 @@ That ist, `Dys[:, :, j]` is the Jacobian at `xs[:, j]`."""
 function jacobian_batch(
     mop::AbstractProblem, attr::AbstractFunctionQualifier, xs::RMat
 )
-    return missing::RTensor
+    return _fallback(jacobian_batch, mop, attr, xs) 
 end
+_fallback(::typeof(jacobian_batch), mop, attr, args...) = missing::RTensor
 
 """
     $(TYPEDSIGNATURES)
@@ -481,8 +260,9 @@ That is, `dys[:, j]` is the gradient at `xs[:, j]`."""
 function gradient_batch(
     mop::AbstractProblem, attr::AbstractFunctionQualifier, xs::RMat, i::Integer
 )
-    return missing::RMat
+    return _fallback(gradient_batch, mop, attr, xs, i)
 end
+_fallback(::typeof(gradient_batch), mop, attr, args...) = missing::RMat
 
 # ### In-Place
 
@@ -493,8 +273,9 @@ Modify `Dy` to hold Jacobian matrix for argument `x`."""
 function jacobian!(
     mop::AbstractProblem, attr::AbstractFunctionQualifier, Dy::RMat, x::RVec
 )
-    return missing::Nothing
+    return _fallback(jacobian!, mop, attr, Dy, x) 
 end
+_fallback(::typeof(jacobian!), mop, attr, args...) = missing::Nothing
 
 """
     $(TYPEDSIGNATURES)
@@ -503,8 +284,9 @@ Modify `dy` to hold gradient vector for output `i` and argument `x`."""
 function gradient!(
     mop::AbstractProblem, attr::AbstractFunctionQualifier, dy::RVec, x::RVec, i::Integer
 )
-    return missing::Nothing
+    return _fallback(gradient!, mop, attr, dy, x, i)
 end
+_fallback(::typeof(gradient!), mop, attr, args...) = missing::Nothing
 
 """
     $(TYPEDSIGNATURES)
@@ -514,8 +296,9 @@ That is, `Dys[:, :, j]` is the Jacobian at `xs[:, j]`."""
 function jacobian_batch!(
     mop::AbstractProblem, attr::AbstractFunctionQualifier, Dys::RTensor, xs::RMat
 )
-    return missing::Nothing
+    return _fallback(jacobian_batch!, mop, attr, Dys, xs)
 end
+_fallback(::typeof(jacobian_batch!), mop, attr, args...) = missing::Nothing
 
 """
     $(TYPEDSIGNATURES)
@@ -525,131 +308,356 @@ That ist, `dys[:, j]` is the gradient at `xs[:, j]`."""
 function gradient_batch!(
     mop::AbstractProblem, attr::AbstractFunctionQualifier, dys::RMat, xs::RMat, i::Integer
 )
-    return missing::Nothing
+    return _fallback(gradient_batch!, mop, attr, dys, xs, i)
 end
+_fallback(::typeof(gradient_batch!), mop, attr, args...) = missing::Nothing
 
 # ## Values and First-Order Derivatives
 function primals_and_jacobian(
     mop::AbstractProblem, attr::AbstractFunctionQualifier, x::RVec
 )
-    return missing::Tuple{RVec, RMat}
+    return _fallback(primals_and_jacobian, mop, attr, x)
 end
+_fallback(::typeof(primals_and_jacobian), mop, attr, args...) = missing::Tuple{RVec, RMat}
 
 function primal_and_gradient(
     mop::AbstractProblem, attr::AbstractFunctionQualifier, x::RVec, i::Integer
 )
-    return missing::Tuple{Real, RVec}
+    return _fallback(primal_and_gradient, mop, attr, x, i)
 end
+_fallback(::typeof(primal_and_gradient), mop, attr, args...) = missing::Tuple{Real, RVec}
 
 function primals_and_jacobian_batch(
     mop::AbstractProblem, attr::AbstractFunctionQualifier, xs::RMat
 )
-    return missing::Tuple{RMat, RTensor}
+    return _fallback(primals_and_jacobian_batch, mop, attr, xs)
 end
+_fallback(::typeof(primals_and_jacobian_batch), mop, attr, args...) = missing::Tuple{RMat, RTensor}
 
 function primal_and_gradient_batch(
     mop::AbstractProblem, attr::AbstractFunctionQualifier, xs::RMat, i::Integer
 )
-    return missing::Tuple{RVec, RMat}
+    return _fallback(primal_and_gradient_batch, mop, attr, xs, i)
 end
+_fallback(::typeof(primal_and_gradient_batch), mop, attr, args...) = missing::Tuple{RVec, RMat}
 
 function primals_and_jacobian!(
     mop::AbstractProblem, attr::AbstractFunctionQualifier, y::RVec, Dy::RMat, x::RVec
 )
-    return missing::Nothing
+    return _fallback(primals_and_jacobian!, mop, attr, y, Dy, x)
 end
+_fallback(::typeof(primals_and_jacobian!), mop, attr, args...) = missing::Nothing
 
 function primal_and_gradient!(
     mop::AbstractProblem, attr::AbstractFunctionQualifier, dy::RVec, x::RVec, i::Integer
 )
-    return missing::Real
+    return _fallback(primal_and_gradient!, mop, attr, dy, x, i)
 end
+_fallback(::typeof(primal_and_gradient!), mop, attr, args...) = missing::Real
 
 function primals_and_jacobian_batch!(
     mop::AbstractProblem, attr::AbstractFunctionQualifier, ys::RMat, Dys::RTensor, xs::RMat
 )
-    return missing::Nothing
+    return _fallback(primals_and_jacobian_batch!, mop, attr, ys, Dys, xs)
 end
+_fallback(::typeof(primals_and_jacobian_batch!), mop, attr, args...) = missing::Nothing
 
 function primal_and_gradient_batch!(
     mop::AbstractProblem, attr::AbstractFunctionQualifier, ys::RVec, dys::RMat, xs::RMat, i::Integer
 )
-    return missing::Nothing
+    return _fallback(primal_and_gradient_batch!, mop, attr, ys, dys, xs, i)
 end
+_fallback(::typeof(primal_and_gradient_batch!), mop, attr, args...) = missing::Nothing
+
+#src # ## Differentiation (Matrix-Free)
+#src # ### Out-Of-Place
+#src 
+#src """
+#src     $(TYPEDSIGNATURES)
+#src 
+#src Return Jacobian-vector-product at argument `x` and vector `y`."""
+#src function pushforward(
+#src     mop::AbstractProblem, attr::AbstractFunctionQualifier, x::RVec, y::RVec,
+#src )
+#src     error_not_implemented(`pushforward`, mop, attr, x, y)
+#src end
+#src =#
+#src 
+#src #=
+#src """
+#src     $(TYPEDSIGNATURES)
+#src 
+#src Return scalar value for output `i` and argument `x`."""
+#src function pushforward(
+#src     mop::AbstractProblem, attr::AbstractFunctionQualifier, x::RVec, i::Integer
+#src )
+#src     error_not_implemented(`pushforward`, mop, attr, x, i)
+#src end
+#src 
+#src """
+#src     $(TYPEDSIGNATURES)
+#src 
+#src Return matrix, each column has values for corresponding column in `x`."""
+#src function pushforward(
+#src     mop::AbstractProblem, attr::AbstractFunctionQualifier, x::RMat
+#src )
+#src     error_not_implemented(`pushforward`, mop, attr, x)
+#src end
+#src 
+#src """
+#src     $(TYPEDSIGNATURES)
+#src 
+#src Return vector, each entry has a value for output `i` and the corresponding column in `x`."""
+#src function pushforward(
+#src     mop::AbstractProblem, attr::AbstractFunctionQualifier, x::RMat, i::Integer
+#src )
+#src     error_not_implemented(`pushforward`, mop, attr, x, i)
+#src end
+#src 
+#src # ### In-Place
 
 
-# ## Differentiation (Matrix-Free)
-# ### Out-Of-Place
-#=
-"""
-    $(TYPEDSIGNATURES)
-
-Return Jacobian-vector-product at argument `x` and vector `y`."""
-function pushforward(
-    mop::AbstractProblem, attr::AbstractFunctionQualifier, x::RVec, y::RVec,
+# ## Allocation
+# With `float_type` and `dim` it is possible to allocate arrays.
+# There are default fallbacks to allocate arrays …
+function _alloc(
+    pfunc, ET, mop, attr, num...
 )
-    error_not_implemented(`pushforward`, mop, attr, x, y)
+    sz = _array_dims(pfunc, mop, attr, num...)
+    return _undef_array(ET, sz)
 end
-=#
-
-#=
-"""
-    $(TYPEDSIGNATURES)
-
-Return scalar value for output `i` and argument `x`."""
-function pushforward(
-    mop::AbstractProblem, attr::AbstractFunctionQualifier, x::RVec, i::Integer
+# … and predict their memory requirements:
+function _bytesize(
+    pfunc, ET, mop, attr, num...
 )
-    error_not_implemented(`pushforward`, mop, attr, x, i)
+    sz = _array_dims(pfunc, mop, attr, num...)
+    return sizeof(ET) * prod(sz)
 end
+# Both helpers rely on `_array_dims` to be spezialized
+# (which we do below for all relevant operators).
+_array_dims(pfunc, mop, attr, num...) = (num...,)
 
-"""
-    $(TYPEDSIGNATURES)
-
-Return matrix, each column has values for corresponding column in `x`."""
-function pushforward(
-    mop::AbstractProblem, attr::AbstractFunctionQualifier, x::RMat
+# ### Function Value Vector
+function alloc_primals(
+    mop::AbstractProblem, 
+    attr::AbstractDimAttribute, 
+    ET::DataType=float_type(mop)
 )
-    error_not_implemented(`pushforward`, mop, attr, x)
+    _alloc(primals, ET, mop, attr)
 end
-
-"""
-    $(TYPEDSIGNATURES)
-
-Return vector, each entry has a value for output `i` and the corresponding column in `x`."""
-function pushforward(
-    mop::AbstractProblem, attr::AbstractFunctionQualifier, x::RMat, i::Integer
+function bytesize_primals(
+    mop::AbstractProblem, 
+    attr::AbstractDimAttribute, 
+    ET::DataType=float_type(mop)
 )
-    error_not_implemented(`pushforward`, mop, attr, x, i)
+    _bytesize(primals, ET, mop, attr)
 end
-=#
+function _array_dims(
+    ::typeof(primals), mop, attr
+)
+    return (dim(mop, attr),)
+end
 
-# ### In-Place
+# ### Function Value Vector Batch
+function alloc_primals_batch(
+    mop::AbstractProblem, 
+    attr::AbstractDimAttribute, 
+    num::Integer,
+    ET::DataType=float_type(mop)
+)
+    return _alloc(primals_batch, ET, mop, attr, num)
+end
+function bytesize_primals_batch(
+    mop::AbstractProblem, 
+    attr::AbstractDimAttribute, 
+    num::Integer,
+    ET::DataType=float_type(mop)
+)
+    return _bytesize(primals_batch, ET, mop, attr, num)
+end
+function _array_dims(
+    ::typeof(primals_batch), mop, attr, num
+)
+    return (dim(mop, attr), num)
+end
+
+# ### Function Value Batch
+function alloc_primal_batch(
+    mop::AbstractProblem, 
+    attr::AbstractDimAttribute, 
+    i::Integer, 
+    num::Integer,
+    ET::DataType=float_type(mop)
+)
+    return _alloc(primal_batch, ET, mop, attr, num)
+end
+function bytesize_primal_batch(
+    mop::AbstractProblem, 
+    attr::AbstractDimAttribute, 
+    i::Integer, 
+    num::Integer,
+    ET::DataType=float_type(mop)
+)
+    return _bytesize(primal_batch, ET, mop, attr, num)
+end
+function _array_dims(
+    ::typeof(primal_batch), mop, attr, num
+)
+    return (num,)
+end
+
+# ### Jacobian
+function alloc_jacobian(
+    mop::AbstractProblem, 
+    attr::AbstractFunctionQualifier,
+    ET::DataType=float_type(mop)
+)
+    _alloc(jacobian, ET, mop, attr)
+end
+function bytesize_jacobian(
+    mop::AbstractProblem, 
+    attr::AbstractFunctionQualifier,
+    ET::DataType=float_type(mop)
+)
+    return _bytesize(jacobian, ET, mop, attr)
+end
+function _array_dims(
+    ::typeof(jacobian), mop, attr
+)
+    dim_in = dim(mop, Variables())
+    dim_out = dim(mop, attr)
+    return (dim_out, dim_in)
+end
+
+# ### Jacobian Batch
+function alloc_jacobian_batch(
+    mop::AbstractProblem, 
+    attr::AbstractFunctionQualifier, 
+    num::Integer,
+    ET::DataType=float_type(mop)
+)
+    return _alloc(jacobian_batch, ET, mop, attr, num)
+end
+function bytesize_jacobian_batch(
+    mop::AbstractProblem, 
+    attr::AbstractFunctionQualifier, 
+    num::Integer,
+    ET::DataType=float_type(mop)
+)
+    return _bytesize(jacobian_batch, ET, mop, attr, num)
+end
+function _array_dims(
+    ::typeof(jacobian_batch), mop, attr, num
+)
+    dim_in = dim(mop, Variables())
+    dim_out = dim(mop, attr)
+    return (dim_out, dim_in, num)
+end
+
+# ### Gradient
+function alloc_gradient(
+    mop::AbstractProblem, 
+    attr::AbstractFunctionQualifier,
+    i::Integer,
+    ET::DataType=float_type(mop)
+)
+    return _alloc(gradient, ET, mop, attr)
+end
+function bytesize_gradient(
+    mop::AbstractProblem, 
+    attr::AbstractFunctionQualifier,
+    i::Integer,
+    ET::DataType=float_type(mop)
+)
+    return _bytesize(gradient, ET, mop, attr)
+end
+function _array_dims(
+    ::typeof(gradient), mop, attr
+)
+    dim_in = dim(mop, Variables())
+    return (dim_in,)
+end
+
+# ### Gradient Batch
+function alloc_gradient_batch(
+    mop::AbstractProblem, 
+    attr::AbstractFunctionQualifier, 
+    i::Integer, 
+    num::Integer,
+    ET::DataType=float_type(mop)
+)
+    return _alloc(gradient_batch, ET, mop, attr, num)
+end
+function bytesize_gradient_batch(
+    mop::AbstractProblem, 
+    attr::AbstractFunctionQualifier, 
+    i::Integer, 
+    num::Integer,
+    ET::DataType=float_type(mop)
+)
+    return _bytesize(gradient_batch, ET, mop, attr, num)
+end
+function _array_dims(
+    ::typeof(gradient_batch), mop, attr, num
+)
+    dim_in = dim(mop, Variables())
+    return (dim_in, num)
+end
+
+#src # Hessians as tensor:
+#src function alloc_hessians(
+#src     mop::AbstractProblem, 
+#src     attr::AbstractFunctionQualifier,
+#src     ET::DataType=float_type(mop)
+#src )
+#src     return _alloc(hessians, ET, mop, attr)
+#src end
+#src function bytesize_hessians(
+#src     mop::AbstractProblem, 
+#src     attr::AbstractFunctionQualifier,
+#src     ET::DataType=float_type(mop)
+#src )
+#src     _bytesize(hessians, ET, mop, attr)
+#src end
+#src function _array_dims(
+#src     ::typeof(hessians), mop, attr
+#src )
+#src     n_in = dim(mop, Variables())
+#src     n_out = dim(mop, attr)
+#src     return (n_in, n_in, n_out)
+#src end
+#src 
+#src # Single output Hessian:
+#src function alloc_hessians(
+#src     mop::AbstractProblem, 
+#src     attr::AbstractFunctionQualifier,
+#src     i::Integer,
+#src     ET::DataType=float_type(mop)
+#src )
+#src     return _alloc(hessians, ET, mop, attr)
+#src end
+#src function bytesize_hessians(
+#src     mop::AbstractProblem, 
+#src     attr::AbstractFunctionQualifier,
+#src     i::Integer,
+#src     ET::DataType=float_type(mop)
+#src )
+#src     _bytesize(hessians, ET, mop, attr)
+#src end
+#src function _array_dims(
+#src     ::typeof(hessian), mop, attr
+#src )
+#src     n_in = dim(mop, Variables())
+#src     return (n_in, n_in)
+#src end
 
 # ## Internals
-# Print an informative error message:
-function error_not_implemented(
-    funcname, args...
-)
-    error("`$(funcname)` not implemented for arguments of type $(typeof(args)).")
-end
-
-# Are there user defined methods?
-@nospecialize
-function _exists_problem_method(
-    func, mop::mop_Type, args_Type
-) where {mop_Type <: AbstractProblem}
-    _args_Type = Tuple{mop_Type, args_Type.parameters...}
-    m = static_which(func, _args_Type, Val(false))
-    if isnothing(m)
-        return NotImplemented()
-    end
-    if m.sig.parameters[2] >: AbstractProblem
-        return NotImplemented()
-    end
-    return IsImplemented()
-end
-@specialize
+#src # Print an informative error message:
+#src function error_not_implemented(
+#src     funcname, args...
+#src )
+#src     error("`$(funcname)` not implemented for arguments of type $(typeof(args)).")
+#src end
 
 # Is there an autodiff backend?
 function ad_backend(::AbstractProblem)

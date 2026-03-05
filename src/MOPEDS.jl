@@ -12,6 +12,15 @@ import DifferentiationInterface: AbstractADType
 
 import DocStringExtensions: TYPEDSIGNATURES
 
+include("Bridging/Bridging.jl")
+import .Bridging
+import .Bridging: perform_action
+import .Bridging: is_implemented, is_generally_implemented, is_implemented_for_args
+import .Bridging: IsImplemented, NotImplemented, MaybeImplemented
+import .Bridging: AbstractBridge, AbstractPreparation, AbstractBridgingExecutor
+import .Bridging: compute, prepare!, prepare_bridge!, finalize_preparation, bridging_cost
+import .Bridging: BridgedWrapper, DEFAULT_BRIDGING_COST
+
 const ZeroDimArray{F} = Union{AbstractArray{F, 0}, Base.RefValue{F}}
 
 const RRef = ZeroDimArray{<:Real} 
@@ -32,8 +41,39 @@ const FRefOrVec = Union{FRef, FVec}
 const FVecOrMat = Union{FVec, FMat}
 const FMatOrTensor = Union{FMat, FTensor}
 
+function _select_lastdim(arr::AbstractArray{<:Any, N}, i) where N
+    return selectdim(arr, N, i)
+end
+
 function _undef_array(T::DataType, sz...)
     return Array{T}(undef, sz...)
+end
+
+# stacking reducer for tuples of numbers or arrays
+tupstack(y) = _stack(y)
+tupstack(y::Tuple) = map(_stack, y)
+
+tupstack(a, b)=_stack(a, b)
+function tupstack(a::Tuple, b::Tuple)
+    return map(_stack, a, b)
+end
+
+_stack(y::Number) = cat(y; dims=Val(1))
+_stack(y::AbstractArray{T, N}) where {T, N} = cat(y; dims=Val(N+1))
+_stack(a::Number, b::Number) = cat(a, b; dims=Val(1))::AbstractVector
+function _stack(
+    a::AbstractArray{T, N}, b::AbstractArray{F, N}
+) where {T, F, N}
+    S = Base.promote_type(T, F)
+    return cat(a, b; dims=Val(N+1))::AbstractArray{S, N+1}
+end
+function _stack(a::AbstractVector, b::Number)
+    return cat(a, b; dims=Val(1))::AbstractVector
+end
+function _stack(a::AbstractArray{T, N}, b::AbstractArray{F, M}) where {T, N, F, M}
+    @assert M == N-1
+    S = Base.promote_type(T, F)
+    return cat(a, b; dims=Val(N))::AbstractArray{S, N}
 end
 
 @generated function _typed_array_type(
@@ -132,19 +172,13 @@ end
 
 include("static_which.jl")
 
-include("graph.jl")
-include("bridging_interface.jl")
-
 include("problem_interface.jl")
 include("problem_actions.jl")
-include("lin_constraints.jl")
-#include("bridge_batch_from_unbatched.jl")
-include("bridge_inplace_from_outofplace.jl")
+#include("lin_constraints.jl")
+include("ProblemFuncBridges/bridge_inplace_from_outofplace.jl")
+include("ProblemFuncBridges/bridge_outofplace_from_inplace.jl")
+include("ProblemFuncBridges/bridge_batch_from_unbatched.jl")
 #include("bridge_diff_ad_backend.jl")
-
-#include("vector_functions.jl")
-#include("bridge_matrices_from_primals.jl")
-#include("bridge_batch_from_unbatched.jl")
 
 #=
 include("static_which.jl")
@@ -154,4 +188,8 @@ include("diff_bridges.jl")
 include("bridged_problem.jl")
 
 =#
+
+include("TestProbs/TestProbs.jl")
+import .TestProbs
+
 end
