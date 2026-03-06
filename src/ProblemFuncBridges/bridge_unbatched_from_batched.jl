@@ -88,7 +88,7 @@ function compute(
     if isa(res, AbstractArray)
         return _diminish_dim(res)
     end
-    if isa(res, Tuple{Vararg{<:Any, 1}})
+    if length(res) == 1
         return _diminish_dim(only(res))
     end
     return _diminish_dim.(res)

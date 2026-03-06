@@ -586,6 +586,30 @@ const UNBATCHED_ACTION = ProblemFunctionAction{
     <:UNBATCHED_SPEC
 }
 
+const SCALAR_SPEC = ProblemFunctionSpec{
+    <:AbstractMutationTrait,
+    <:AbstractFunctionOrderTrait,
+    <:AbstractBatchedTrait,
+    FuncScalar
+}
+
+const SCALAR_ACTION = ProblemFunctionAction{
+    <:AbstractFunctionQualifier,
+    <:SCALAR_SPEC
+}
+
+const VECTOR_SPEC = ProblemFunctionSpec{
+    <:AbstractMutationTrait,
+    <:AbstractFunctionOrderTrait,
+    <:AbstractBatchedTrait,
+    FuncVector
+}
+
+const VECTOR_ACTION = ProblemFunctionAction{
+    <:AbstractFunctionQualifier,
+    <:VECTOR_SPEC
+}
+
 # ## Misc
 function Base.show(
     io::IO, action::ProblemFunctionAction

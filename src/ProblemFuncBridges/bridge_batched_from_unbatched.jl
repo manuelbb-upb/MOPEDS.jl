@@ -50,6 +50,7 @@ function _bridging_cost(
     ## baction is out-of-place …
     ## if there is a batched inplace action, prefer using that instead;
     ## cost of that bridge is usually high, so double it here
+    ## TODO make this more sophisticated/elegant
     cost = bridging_cost(
         outofplace_from_inplace_Bridge(),
         mop, baction, bargs...
@@ -134,7 +135,12 @@ function _batched_from_unbatched_compute(
     if ret isa Tuple{}
         return nothing
     end
+    #=
     if ret isa Tuple{Vararg{<:Any, 1}}
+        return only(ret)
+    end
+    =#
+    if length(ret) == 1
         return only(ret)
     end
     return ret

@@ -183,6 +183,7 @@ include("ProblemFuncBridges/bridge_inplace_from_outofplace.jl")
 include("ProblemFuncBridges/bridge_outofplace_from_inplace.jl")
 include("ProblemFuncBridges/bridge_batched_from_unbatched.jl")
 include("ProblemFuncBridges/bridge_unbatched_from_batched.jl")
+include("ProblemFuncBridges/bridge_vector_from_scalar.jl")
 #include("bridge_diff_ad_backend.jl")
 
 #=

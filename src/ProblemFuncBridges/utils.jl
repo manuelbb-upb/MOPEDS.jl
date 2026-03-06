@@ -58,15 +58,22 @@ function _ip_alloc(
     attr = _attr(action)
 
     indvals = _mutarg_indices(action, arg_index)
-    args_m = ()
+    #args_m = ()
+    args_m = map(
+        v -> __ip_alloc(mut, ord, bat, cov, v, ET, mop, attr, i, btchsz),
+        indvals
+    )
+    #=
     for v in indvals
         arg = __ip_alloc(
             mut, ord, bat, cov, v,
             ET, mop, attr, i, btchsz
         )
-        isnothing(arg) && continue
+        ##isnothing(arg) && continue
         args_m = push!!(args_m, arg)
     end
+    =#
+    args_m = filter(!isnothing, args_m)
     return args_m
 end
 

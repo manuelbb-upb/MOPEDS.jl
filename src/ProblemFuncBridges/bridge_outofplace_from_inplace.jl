@@ -101,7 +101,12 @@ function compute(
         res = (res,)
     end
     res = append!!(res, args_m)
+    #=
     if res isa Tuple{Vararg{<:Any, 1}}
+        return only(res)
+    end
+    =#
+    if length(res) == 1
         return only(res)
     end
     return res
