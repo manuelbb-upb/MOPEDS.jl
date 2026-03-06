@@ -7,7 +7,7 @@ import UnPack: @unpack
 import BangBang: push!!, pushfirst!!, pop!!, popfirst!!, append!!, deleteat!!
 import Accessors: @set, @reset
 
-import StackViews: StackView
+#src import StackViews: StackView
 
 import DifferentiationInterface as DI
 import DifferentiationInterface: AbstractADType

@@ -19,3 +19,6 @@ end
 @safetestset "vector from scalar" begin 
     include("vector_from_scalar.jl") 
 end
+@safetestset "scalar from vector" begin 
+    include("scalar_from_vector.jl") 
+end

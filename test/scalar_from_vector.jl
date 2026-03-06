@@ -63,9 +63,7 @@ for fn_vec in impl_names
     fn_scal = M._fsymb(spec_scal)
     Mfunc_scal = M._func(spec_scal)
     Tfunc_scal = getfield(TP, fn_scal)
- 
-    @show fn_vec, fn_scal
-    
+     
     args_i = if M._batched(spec_vec) === M.FuncBatched()
         (xs,)
     else

@@ -65,9 +65,9 @@ function prepare_bridge!(
     args...
 )
     vaction = _scalar_action_to_vector_action(saction)
-    args_m, args_i = _preprocess_args_scalar_from_vector(saction, vaction, mop, args...)
-    
-    vprep = prepare!(executor, mop, vaction, args_m..., args_i...)
+    sargs_m, vargs_m, sargs_i = _preprocess_args_scalar_from_vector(saction, vaction, mop, args...)
+    ξ = first(sargs_i)
+    vprep = prepare!(executor, mop, vaction, vargs_m..., ξ)
     return scalar_from_vector_Prep(saction, vaction, vprep)
 end
 
@@ -77,19 +77,29 @@ function compute(
     args...
 )
     @unpack saction, vaction, vprep = p
-    args_m, args_i = _preprocess_args_scalar_from_vector(saction, vaction, mop, args...)
-    ξ, i = args_i
-    res = compute(vprep, mop, args_m..., ξ)
+    sargs_m, vargs_m, sargs_i = _preprocess_args_scalar_from_vector(saction, vaction, mop, args...)
+    ξ, i = sargs_i
+    res = compute(vprep, mop, vargs_m..., ξ)
+    
+    ## sync scalar mutable args with slices of vector mutable args
+    ## scalar action has fewer mutable args: `length(sargs_m) <= length(vargs_m)`
+    ## we have to copy slices from trailing arrays in `vargs_m` to `sargs_m`
+    lo = _lenval_outArgs(saction)
+    vargs_o, vargs_m = Base.IteratorsMD.split(vargs_m, lo)
+    @assert length(sargs_m) == length(vargs_m)
+    for (trgt, src) = zip(sargs_m, vargs_m)
+        trgt .= _select_firstdim(src, i)
+    end
+
     if isnothing(res)
         ## vector computation has returned nothing (it was an inplace action)
-        lo = _lenval_outArgs(saction)
         if lo === Val(0)
             ## if the scalar action also should return nothing, do so
             ## (computation results all set in the mutable arguments)
             return res
         else
             ## otherwise, take first few elements of mutable args to return
-            res, _ = Base.IteratorsMD.split(args_m, lo)
+            res = vargs_o
         end
     end
     ## if our result is an array, return correct subarray
@@ -143,39 +153,42 @@ function _preprocess_args_scalar_from_vector(
     if _mutation(saction) === FuncOutOfPlace()
         ## oop (arguments) easy: no mutable arguments 
         ## and same number of output arguments
-        args_i = args
-        args_m = ()
+        sargs_i = args
+        vargs_m = sargs_m = ()
     else
         ## ip (arguments) more difficult:
-        ## scalar action can have fewer mutable arguments (given in `_args_m`)
-        ## than needed for vector action (will be `args_m`)
+        ## scalar action can have fewer mutable arguments (given in `sargs_m`)
+        ## than needed for vector action (will be `vargs_m`)
+
+        ## extract input arguments
         lm = _lenval_mutArgs(saction)
-        _args_m, args_i = Base.IteratorsMD.split(args, lm)
+        sargs_m, sargs_i = Base.IteratorsMD.split(args, lm)
         ## allocate missing inplace arguments for vector action
-        lo = _lenval_outArgs(saction)
-        nout = dim(mop, _attr(vaction))
-        ξ, i = args_i
-        args_m = _ip_alloc(vaction, mop, ξ; ET = eltype(ξ), arg_index = (Val(0), lo))
-        #args_m = append!!(args_m, _augment_firstdim.(_args_m, i, nout))
-        args_m = (args_m..., (_augment_firstdim.(_args_m, i, nout))...)
+        ξ, i = sargs_i
+        vargs_m = _ip_alloc(vaction, mop, ξ; ET = eltype(ξ))
     end
-    return args_m, args_i
+    return sargs_m, vargs_m, sargs_i
 end
 
-function _augment_firstdim(
-    arr::arrType, i::Integer, nout::Integer
-) where {X, N, arrType <: AbstractArray}
-    padding = () -> similar(arr)
-    ## NOTE allocating for each output index, because otherwise we might 
-    ## mess with vector action internals...
-    _arr = StackView(
-        ( padding() for _ = 1 : i - 1 )...,
-        arr, 
-        ( padding() for _ = (i + 1) : nout )...
-    ; dims = Val(1)) :: AbstractArray{X, N+1}
-
-    return _arr
-end
+#scr `_augment_firstdim` is type-unstable:
+#src    if `arr` has a special structur, `similar(arr)` must not necessarily have the same type,
+#src    so we can't simply assert a homogenous input tuple type for `StackView`.
+#src    we *could* if instead of integers `i` and `nout` we had `Val`s.
+#src 
+#src function _augment_firstdim(
+#src     arr::arrType, i::Integer, nout::Integer
+#src ) where {X, N, arrType <: AbstractArray{X, N}}
+#src     padding = () -> similar(arr)
+#src     ## NOTE allocating for each output index, because otherwise we might 
+#src     ## mess with vector action internals...
+#src     _arr = StackView(
+#src         ( padding() for _ = 1 : i - 1 )...,
+#src         arr, 
+#src         ( padding() for _ = (i + 1) : nout )...
+#src     ; dims = Val(1)) :: AbstractArray{X, N+1}
+#src 
+#src     return _arr
+#src end
 
 function _diminish_firstdim(arr::AbstractVector, i)
     return arr[i]   # non-mutable!
