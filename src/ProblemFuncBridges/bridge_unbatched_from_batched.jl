@@ -76,7 +76,7 @@ function compute(
     @unpack uaction, baction, b_prep = p
     args_m, args_i = _preprocess_args_unbatched_from_batched(uaction, baction, mop, args...)
     res = compute(b_prep, mop, args_m..., args_i...)
-    #src _diminish_dim.(args_m)     # not necessary, I think, because we modified views
+    #src _diminish_lastdim.(args_m)     # not necessary, I think, because we modified views
     if isnothing(res)
         lo = _lenval_outArgs(uaction)
         if lo === Val(0)
@@ -86,12 +86,12 @@ function compute(
         end
     end
     if isa(res, AbstractArray)
-        return _diminish_dim(res)
+        return _diminish_lastdim(res)
     end
     if length(res) == 1
-        return _diminish_dim(only(res))
+        return _diminish_lastdim(only(res))
     end
-    return _diminish_dim.(res)
+    return _diminish_lastdim.(res)
 end
 
 function _preprocess_args_unbatched_from_batched(
@@ -111,33 +111,29 @@ function _preprocess_args_unbatched_from_batched(
         ##
         ## unbatched:   y = primal_and_gradient!(..., dy, x, i)
         ## batched:     primal_and_gradient_batch!(..., ys, dys, xs, i)
-        _args_m, args_i = Base.IteratorsMD.split(args, lm)
-        args_i = __preprocess_input_args_unbatched_from_batched(args_i...)
+        _args_m, _args_i = Base.IteratorsMD.split(args, lm)
+        args_i = __preprocess_input_args_unbatched_from_batched(_args_i...)
 
         lo = _lenval_outArgs(uaction)
         ξ, i... = args_i
         args_m = _ip_alloc(baction, mop, ξ, i...; ET = eltype(ξ), arg_index = (Val(0), lo))
-        for arr in _args_m
-            args_m = push!!(args_m, _augment_dim(arr))
-        end
+        args_m = append!!(args_m, _augment_lastdim.(_args_m))
     end
     return args_m, args_i
 end
 
 function __preprocess_input_args_unbatched_from_batched(ξ, i...)
-    return (_augment_dim(ξ), i...)
+    return (_augment_lastdim(ξ), i...)
 end
 
-function _augment_dim(arr::AbstractArray)
+function _augment_lastdim(arr::AbstractArray)
     return reshape(arr, size(arr)..., 1)
 end
 
-function _diminish_dim(arr::AbstractVector)
+function _diminish_lastdim(arr::AbstractVector)
     return only(arr)
 end
 
-function _diminish_dim(arr::AbstractArray)
-    sz = size(arr)
-    @assert last(sz) == 1
-    return reshape(arr, sz[1:end-1]...)
+function _diminish_lastdim(arr::AbstractArray)
+    return dropdims(arr; dims=ndims(arr))
 end

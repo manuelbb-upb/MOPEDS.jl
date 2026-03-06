@@ -73,7 +73,7 @@ function prepare_bridge!(
     args_o, args_m, args_i = _preprocess_args_vector_from_scalar(vaction, saction, mop, args...)
     
     args_m = _select_firstdim.(args_m, 1)
-    sprep = prepare!(executor, mop, saction, args_m..., args_i)
+    sprep = prepare!(executor, mop, saction, args_m..., args_i...)
     return vector_from_scalar_Prep(vaction, saction, sprep)
 end
 

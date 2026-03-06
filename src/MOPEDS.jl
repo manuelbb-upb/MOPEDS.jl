@@ -4,8 +4,10 @@ import LinearAlgebra as LA
 
 import ConcreteStructs: @concrete
 import UnPack: @unpack
-import BangBang: push!!, pushfirst!!, pop!!, popfirst!!
+import BangBang: push!!, pushfirst!!, pop!!, popfirst!!, append!!, deleteat!!
 import Accessors: @set, @reset
+
+import StackViews: StackView
 
 import DifferentiationInterface as DI
 import DifferentiationInterface: AbstractADType
@@ -184,6 +186,7 @@ include("ProblemFuncBridges/bridge_outofplace_from_inplace.jl")
 include("ProblemFuncBridges/bridge_batched_from_unbatched.jl")
 include("ProblemFuncBridges/bridge_unbatched_from_batched.jl")
 include("ProblemFuncBridges/bridge_vector_from_scalar.jl")
+include("ProblemFuncBridges/bridge_scalar_from_vector.jl")
 #include("bridge_diff_ad_backend.jl")
 
 #=

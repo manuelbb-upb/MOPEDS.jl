@@ -45,7 +45,7 @@ function _ip_alloc(
     mop :: AbstractProblem,
     ξ :: RVecOrMat,
     i :: Integer = 0;
-    ET :: DataType = float_type(mop),
+    ET :: DataType = eltype(ξ),
     arg_index :: Union{Nothing, Val, Tuple{Val, Val}} = nothing,
 )
     btchsz = _batchsize(ξ)
@@ -89,7 +89,7 @@ function _ip_bytesize(
     mop::AbstractProblem,
     ξ::RVecOrMat, 
     i::Integer=0;
-    ET :: DataType = float_type(mop), 
+    ET :: DataType = eltype(ξ), 
     arg_index :: Union{Nothing, Val, Tuple{Val, Val}} = nothing,
 )
     btchsz = _batchsize(ξ)

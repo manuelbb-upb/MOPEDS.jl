@@ -16,3 +16,6 @@ end
 @safetestset "outofplace from inplace" begin 
     include("outofplace_from_inplace.jl") 
 end
+@safetestset "vector from scalar" begin 
+    include("vector_from_scalar.jl") 
+end

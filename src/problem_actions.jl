@@ -1,5 +1,3 @@
-import BangBang: deleteat!!, append!!
-
 # # Computing function values with `ProblemFunctionAction`
 
 # ## Core Concepts
