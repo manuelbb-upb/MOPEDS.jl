@@ -659,10 +659,10 @@ end
 #src     error("`$(funcname)` not implemented for arguments of type $(typeof(args)).")
 #src end
 
-# Is there an autodiff backend?
-function ad_backend(::AbstractProblem)
-    return nothing
-end
+#src # Is there an autodiff backend?
+#src function ad_backend(::AbstractProblem)
+#src     return nothing
+#src end
 
 # Show some info:
 function Base.show(io::IO, mop::AbstractProblem)

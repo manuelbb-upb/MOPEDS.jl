@@ -51,12 +51,20 @@ end
 @specialize
 
 # ## Bridges
+abstract type AbstractBridgingExecutor end
+
 # Every bridge has to subtype `AbstractBridge`:
 abstract type AbstractBridge end
 
 # For the shortest-path computation(s) in the bridging hyper-graph, the following
 # methods should be implemented.
 @nospecialize
+function is_implemented(
+    ::AbstractBridgingExecutor, bridge::AbstractBridge, implementor, action, args...
+)
+    return is_implemented(bridge, implementer, action, args...) 
+end
+
 function is_implemented(
     bridge::AbstractBridge, implementor, action, args...
 )
@@ -73,8 +81,11 @@ end
 
 # ## Preparation and Computation
 
-abstract type AbstractBridgingExecutor end
 abstract type AbstractPreparation end
+
+function ad_backend(::AbstractBridgingExecutor)
+    return nothing
+end
 
 abstract type AbstractPreparationSuccessTrait end
 struct PreparationSuccessful <: AbstractPreparationSuccessTrait end
@@ -151,17 +162,24 @@ end
 # ## BridgedWrapper
 
 @kwdef struct BridgedWrapper{
-    bridges_Type
+    bridges_Type,
+    ad_backend_Type
 } <: AbstractBridgingExecutor
     bridges :: bridges_Type = ()
     graph :: Graph = Graph()
     node_dict :: IdDict{Tuple, Node} = IdDict{Tuple, Node}()
+
+    ad_backend :: ad_backend_Type = nothing
 
     #src #TODO store `implementor` as field?
     #src #TODO have a (type-instable) cache dict?
     #src       idea: have `required_actions` return data 
     #src       for `prep(executor, implementor, action)`
     #src       to simplify writing bridges
+end
+
+function ad_backend(executor::BridgedWrapper)
+    return executor.ad_backend
 end
 
 Base.@kwdef @concrete struct PrepWithMeta <: AbstractPreparation
@@ -354,7 +372,7 @@ function _check_node_and_prepare!(
     prep = UnsuccessfulPrep(action)
 
     valid_bridge_indices = filter(
-        bi -> is_implemented(bridges[bi], implementor, action, args...) !== NotImplemented(),
+        bi -> is_implemented(executor, bridges[bi], implementor, action, args...) !== NotImplemented(),
         eachindex(bridges)
     )
 

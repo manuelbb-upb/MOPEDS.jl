@@ -22,6 +22,7 @@ import .Bridging: IsImplemented, NotImplemented, MaybeImplemented
 import .Bridging: AbstractBridge, AbstractPreparation, AbstractBridgingExecutor
 import .Bridging: compute, prepare!, prepare_bridge!, finalize_preparation, bridging_cost
 import .Bridging: BridgedWrapper, DEFAULT_BRIDGING_COST
+import .Bridging: ad_backend
 
 const ZeroDimArray{F} = Union{AbstractArray{F, 0}, Base.RefValue{F}}
 
@@ -187,6 +188,7 @@ include("ProblemFuncBridges/bridge_batched_from_unbatched.jl")
 include("ProblemFuncBridges/bridge_unbatched_from_batched.jl")
 include("ProblemFuncBridges/bridge_vector_from_scalar.jl")
 include("ProblemFuncBridges/bridge_scalar_from_vector.jl")
+include("ProblemFuncBridges/ad_bridges.jl")
 #include("bridge_diff_ad_backend.jl")
 
 #=

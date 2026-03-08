@@ -145,7 +145,7 @@ function _spec(
     )
 end
 function _spec(
-    ::Type{<:ProblemFunctionAction{attr_Type, spec_Type}}
+    ::Type{<:ProblemFunctionAction{<:attr_Type, spec_Type}}
 ) where {attr_Type, spec_Type}
     return _spec(spec_Type)
 end

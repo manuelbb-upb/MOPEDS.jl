@@ -44,7 +44,7 @@ import UnPack: @unpack
 
 using TestItems
 
-include("example_funcs.jl")
+include("vecfunc.jl")
 include("parabolas.jl")
 
 include("utils.jl")
